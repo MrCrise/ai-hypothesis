@@ -57,6 +57,11 @@ services:
     networks:
       - internal_net
       - egress_net
+    healthcheck:
+      test: ["CMD-SHELL", "squid -k check || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   api:
     build:
@@ -84,7 +89,7 @@ services:
       postgres:
         condition: service_healthy
       egress-gateway:
-        condition: service_started
+        condition: service_healthy
     networks:
       - internal_net
 

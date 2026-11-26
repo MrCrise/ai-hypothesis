@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     chunk_overlap_chars: int = 200
     chunk_max_table_chars: int = 2400
     http_proxy: str | None = None
+    egress_timeout: float = 30.0
+
+    openalex_api_key: str = ""
+    semantic_scholar_api_key: str = ""
+    unpaywall_email: str = "rd@example.com"
+    core_api_key: str = ""
+    lens_api_key: str = ""
 
 
 settings = Settings()
