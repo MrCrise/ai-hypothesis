@@ -103,3 +103,19 @@ def test_free_standing_figure_caption_counted() -> None:
         "Рис. 2. Схема разливки.",
     ]
     assert len([b for b in doc.blocks if b.kind is BlockKind.CAPTION]) == 3
+
+
+def test_section_hierarchy_path_and_null_sanitization() -> None:
+    d = DoclingDocument(name="hierarchy")
+    d.add_heading("1. Технология выплавки\x00", level=1)
+    d.add_heading("1.1 Раскисление алюминием", level=2)
+    d.add_text(DocItemLabel.TEXT, "Содержание Al составляет 0.035%\x00.")
+    d.add_heading("2. Разливка", level=1)
+    d.add_text(DocItemLabel.TEXT, "Скорость разливки 1.2 м/мин.")
+    doc = from_docling(d, META)
+
+    assert doc.section_path(0) == "1. Технология выплавки"
+    assert doc.section_path(1) == "1. Технология выплавки > 1.1 Раскисление алюминием"
+    assert doc.section_path(2) == "2. Разливка"
+    assert "\x00" not in doc.blocks[0].text
+    assert "\x00" not in doc.sections[0].title

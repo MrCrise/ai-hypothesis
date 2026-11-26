@@ -50,6 +50,10 @@ _BLOCK_KINDS: dict[DocItemLabel, BlockKind] = {
 }
 
 
+def _clean_text(value: str) -> str:
+    return value.replace("\x00", "")
+
+
 def _page(item: DocItem) -> int | None:
     return item.prov[0].page_no if item.prov else None
 
@@ -60,7 +64,7 @@ def _table(item: TableItem, doc: DoclingDocument, section: int | None) -> Table:
         TableCell(
             row=c.start_row_offset_idx,
             col=c.start_col_offset_idx,
-            text=c.text,
+            text=_clean_text(c.text),
             row_span=c.row_span,
             col_span=c.col_span,
             is_header=c.column_header or c.row_header,
@@ -68,13 +72,13 @@ def _table(item: TableItem, doc: DoclingDocument, section: int | None) -> Table:
         for c in data.table_cells
     ]
     return Table(
-        caption=item.caption_text(doc),
+        caption=_clean_text(item.caption_text(doc)),
         section_index=section,
         page=_page(item),
         n_rows=data.num_rows,
         n_cols=data.num_cols,
         cells=cells,
-        markdown=item.export_to_markdown(doc),
+        markdown=_clean_text(item.export_to_markdown(doc)),
     )
 
 
@@ -93,10 +97,11 @@ def from_docling(doc: DoclingDocument, meta: ParseMeta) -> ParsedDocument:
         figure_captions.update(ref.cref for ref in pic.captions)
 
     section: int | None = None
+    section_stack: list[tuple[int, str]] = []
     in_references = False
     for item, _level in doc.iterate_items():
         if isinstance(item, TitleItem):
-            result.title = result.title or item.text.strip()
+            result.title = result.title or _clean_text(item.text.strip())
             continue
         if isinstance(item, SectionHeaderItem):
             # Docling часто размечает название статьи (PDF, стр. 1) как первый заголовок, а не title.
@@ -109,21 +114,25 @@ def from_docling(doc: DoclingDocument, meta: ParseMeta) -> ParsedDocument:
                 and _page(item) in (None, 1)
                 and not _SECTION_LIKE.match(item.text)
             ):
-                result.title = item.text.strip()
+                result.title = _clean_text(item.text.strip())
                 continue
             in_references = bool(REFERENCES_HEADER.match(item.text))
             if in_references:
                 continue
+            title = _clean_text(item.text.strip())
+            level = item.level
+            while section_stack and section_stack[-1][0] >= level:
+                section_stack.pop()
+            section_stack.append((level, title))
+            path = " > ".join(t for _, t in section_stack)
             section = len(result.sections)
-            result.sections.append(
-                Section(index=section, title=item.text.strip(), level=item.level)
-            )
+            result.sections.append(Section(index=section, title=title, level=level, path=path))
             continue
         if isinstance(item, TableItem):
             result.tables.append(_table(item, doc, section))
             continue
         if isinstance(item, PictureItem):
-            caption = item.caption_text(doc).strip()
+            caption = _clean_text(item.caption_text(doc).strip())
             if caption:
                 result.figures.append(
                     FigureCaption(text=caption, section_index=section, page=_page(item))
@@ -139,7 +148,7 @@ def from_docling(doc: DoclingDocument, meta: ParseMeta) -> ParsedDocument:
             continue
         if not isinstance(item, TextItem):
             continue
-        text = item.text.strip()
+        text = _clean_text(item.text.strip())
         if not text or item.self_ref in table_captions or item.self_ref in figure_captions:
             continue
         if in_references or item.label == DocItemLabel.REFERENCE:

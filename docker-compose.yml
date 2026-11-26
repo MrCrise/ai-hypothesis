@@ -29,6 +29,16 @@ services:
     networks:
       - internal_net
 
+  embedding-server:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    profiles: ["ml"]
+    command: --model-id ${EMBEDDING_MODEL_PATH:-BAAI/bge-m3} --port 7997
+    volumes:
+      - teidata:/data
+      - ./models:/models:ro
+    networks:
+      - internal_net
+
   llm-server:
     image: vllm/vllm-openai:latest
     profiles: ["ml"]
@@ -88,3 +98,4 @@ networks:
 volumes:
   pgdata:
   s3data:
+  teidata:

@@ -107,6 +107,7 @@ async def test_pdf_with_text_layer_no_ocr(article: DoclingDocument) -> None:
     assert doc.meta.num_pages == 2 and doc.meta.processing_time == 1.5
     assert b'name="do_ocr"\r\n\r\nfalse' in fake.form()
     assert b'name="to_formats"\r\n\r\njson' in fake.form()
+    assert b'name="table_mode"\r\n\r\naccurate' in fake.form()
     assert doc.tables[0].caption.startswith("Table 4")
 
 
@@ -231,3 +232,52 @@ async def test_failure_includes_service_errors(article: DoclingDocument) -> None
     with pytest.raises(ParseError) as exc:
         await parse_document(text_pdf([LONG]), "bad.pdf", client=make_client(serve))
     assert "layout model crashed" in exc.value.reason
+
+
+async def test_raster_table_triggers_ocr_table_recovery(article: DoclingDocument) -> None:
+    empty_doc = article.model_copy(deep=True)
+    empty_doc.tables[0].data.table_cells = []
+    empty_doc.tables[0].data.num_rows = 0
+    empty_doc.tables[0].data.num_cols = 0
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        path = request.url.path
+        if path == "/v1/convert/file/async":
+            calls += 1
+            return httpx.Response(200, json={"task_id": f"t{calls}", "task_status": "pending"})
+        if path.startswith("/v1/status/poll/"):
+            tid = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"task_id": tid, "task_status": "success"})
+        if path == "/v1/result/t1":
+            return httpx.Response(
+                200,
+                json={
+                    "document": {"json_content": empty_doc.export_to_dict()},
+                    "status": "success",
+                    "processing_time": 1.0,
+                },
+            )
+        if path == "/v1/result/t2":
+            return httpx.Response(
+                200,
+                json={
+                    "document": {"json_content": article.export_to_dict()},
+                    "status": "success",
+                    "processing_time": 2.0,
+                },
+            )
+        return httpx.Response(404)
+
+    client = DoclingServeClient(
+        "http://pdf-parser:5001", poll_interval=0, transport=httpx.MockTransport(handler)
+    )
+    doc = await parse_document(text_pdf([LONG, LONG, LONG]), "hybrid.pdf", client=client)
+    assert calls == 2
+    assert doc.meta.ocr_applied is True
+    assert len(doc.tables) == 1
+    assert len(doc.tables[0].cells) > 0
+    assert "0.41" in doc.tables[0].markdown
+    assert doc.section_title(doc.tables[0].section_index) == "2. Experimental"

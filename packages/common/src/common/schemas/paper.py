@@ -23,6 +23,14 @@ class PaperMetadata(BaseModel):
     is_relevant: bool | None = None
     relevance_reason: str | None = None
     manual_override: bool = False
+    parse_status: str = "pending"
+    parse_error: str | None = None
+
+
+class PaperStatusResponse(BaseModel):
+    paper_id: UUID
+    parse_status: str
+    parse_error: str | None = None
 
 
 class FunnelStats(BaseModel):

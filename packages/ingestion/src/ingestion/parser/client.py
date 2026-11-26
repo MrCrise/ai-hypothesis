@@ -118,6 +118,7 @@ class DoclingServeClient:
             "to_formats": "json",
             "do_ocr": str(do_ocr).lower(),
             "image_export_mode": "placeholder",
+            "table_mode": settings.parser_table_mode,
         }
         files = {"files": (filename, data, _MIME[fmt])}
         deadline = time.monotonic() + self.task_timeout
@@ -157,21 +158,14 @@ class DoclingServeClient:
         return result
 
 
-async def parse_document(
-    data: bytes, filename: str, *, client: DoclingServeClient | None = None
+def _to_parsed(
+    result: dict[str, Any],
+    filename: str,
+    fmt: DocumentFormat,
+    *,
+    num_pages: int | None,
+    do_ocr: bool,
 ) -> ParsedDocument:
-    """Разбирает PDF/DOCX в ParsedDocument. OCR — только если в PDF есть страница без текста."""
-    fmt = detect_format(filename)
-    client = client or DoclingServeClient()
-    do_ocr, num_pages = False, None
-    if fmt is DocumentFormat.PDF:
-        try:
-            do_ocr, num_pages = await asyncio.to_thread(
-                needs_ocr, data, settings.parser_min_chars_per_page
-            )
-        except Exception as exc:  # повреждённый PDF — не отправляем в сервис
-            raise ParseError(filename, f"не удалось прочитать PDF: {exc}") from exc
-    result = await client.convert(data, filename, fmt, do_ocr=do_ocr)
     json_content = (result.get("document") or {}).get("json_content")
     if not json_content:
         raise ParseError(filename, "docling-serve не вернул json_content")
@@ -186,3 +180,74 @@ async def parse_document(
         return from_docling_json(json_content, meta)
     except ValidationError as exc:
         raise ParseError(filename, f"json_content не соответствует DoclingDocument: {exc}") from exc
+
+
+def _merge_ocr_tables(base: ParsedDocument, ocr_doc: ParsedDocument) -> ParsedDocument:
+    """Подставляет ячейки из OCR-прохода для таблиц, вставленных в PDF как растровые картинки."""
+    used: set[int] = set()
+    any_filled = False
+
+    for idx, table in enumerate(base.tables):
+        if table.cells:
+            continue
+        match_idx: int | None = None
+        if (
+            idx < len(ocr_doc.tables)
+            and idx not in used
+            and ocr_doc.tables[idx].cells
+            and (table.page is None or ocr_doc.tables[idx].page in (None, table.page))
+        ):
+            match_idx = idx
+        else:
+            for cand_idx, cand in enumerate(ocr_doc.tables):
+                if cand_idx in used or not cand.cells:
+                    continue
+                if table.page is None or cand.page in (None, table.page):
+                    match_idx = cand_idx
+                    break
+        if match_idx is not None:
+            used.add(match_idx)
+            ocr_table = ocr_doc.tables[match_idx]
+            base.tables[idx] = ocr_table.model_copy(
+                update={
+                    "section_index": table.section_index,
+                    "caption": table.caption or ocr_table.caption,
+                }
+            )
+            any_filled = True
+
+    if any_filled:
+        base.meta.ocr_applied = True
+        if base.meta.processing_time is not None and ocr_doc.meta.processing_time is not None:
+            base.meta.processing_time += ocr_doc.meta.processing_time
+    return base
+
+
+async def parse_document(
+    data: bytes, filename: str, *, client: DoclingServeClient | None = None
+) -> ParsedDocument:
+    """Разбирает PDF/DOCX в ParsedDocument.
+
+    OCR включается, если в PDF есть страница без текстового слоя либо если таблицы
+    в документе оказались растровыми (обнаружены без ячеек при `do_ocr=false`).
+    """
+    fmt = detect_format(filename)
+    client = client or DoclingServeClient()
+    do_ocr, num_pages = False, None
+    if fmt is DocumentFormat.PDF:
+        try:
+            do_ocr, num_pages = await asyncio.to_thread(
+                needs_ocr, data, settings.parser_min_chars_per_page
+            )
+        except Exception as exc:  # повреждённый PDF — не отправляем в сервис
+            raise ParseError(filename, f"не удалось прочитать PDF: {exc}") from exc
+
+    result = await client.convert(data, filename, fmt, do_ocr=do_ocr)
+    parsed = _to_parsed(result, filename, fmt, num_pages=num_pages, do_ocr=do_ocr)
+
+    if fmt is DocumentFormat.PDF and not do_ocr and any(not t.cells for t in parsed.tables):
+        ocr_result = await client.convert(data, filename, fmt, do_ocr=True)
+        ocr_doc = _to_parsed(ocr_result, filename, fmt, num_pages=num_pages, do_ocr=True)
+        parsed = _merge_ocr_tables(parsed, ocr_doc)
+
+    return parsed

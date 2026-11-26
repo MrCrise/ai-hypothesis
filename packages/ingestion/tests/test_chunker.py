@@ -20,6 +20,7 @@ def test_table_is_own_chunk(article: DoclingDocument) -> None:
     assert len(tables) == 1
     t = tables[0]
     assert t.content.startswith("Table 4. Chemical compositions of steels in wt%.")
+    assert t.content.count("Table 4. Chemical compositions of steels in wt%.") == 1
     assert "0.41" in t.content
     assert t.section == "2. Experimental" and t.page == 2
     texts = [c for c in chunks if c.kind is ChunkKind.TEXT and c.section == "2. Experimental"]
@@ -63,3 +64,73 @@ def test_empty_table_skipped() -> None:
     doc.tables.append(Table(n_rows=0, n_cols=0))
     chunks = chunk_document(doc)
     assert all(c.content for c in chunks) and len(chunks) == 1
+
+
+def test_rag_mode_splits_long_table_repeating_caption_and_header() -> None:
+    from common.schemas.parsed import Table
+
+    header = "| Плавка | C, % | Mn, % |"
+    sep = "| --- | --- | --- |"
+    rows = [f"| Плавка-{i:03d} | 0.10 | 1.45 |" for i in range(80)]
+    body = f"{header}\n{sep}\n" + "\n".join(rows)
+    caption = "Таблица 1. Химический состав стали 09Г2С."
+
+    doc = ParsedDocument(
+        sections=[Section(index=0, title="Химсостав", level=2, path="Глава 1 > Химсостав")],
+        tables=[
+            Table(
+                caption=caption,
+                section_index=0,
+                page=4,
+                n_rows=81,
+                n_cols=3,
+                markdown=body,
+            )
+        ],
+        meta=META,
+    )
+    chunks = chunk_document(
+        doc,
+        max_chars=1500,
+        overlap_chars=200,
+        split_oversized=True,
+        max_table_chars=700,
+        use_section_path=True,
+        default_section="Без раздела",
+    )
+    assert len(chunks) > 1
+    for c in chunks:
+        assert c.kind is ChunkKind.TABLE
+        assert c.section == "Глава 1 > Химсостав"
+        assert c.content.startswith(caption)
+        assert header in c.content
+        assert sep in c.content
+
+
+def test_rag_mode_overlap_respects_section_and_no_null_bytes() -> None:
+    doc = ParsedDocument(
+        sections=[
+            Section(index=0, title="Раздел 1", level=1, path="Раздел 1"),
+            Section(index=1, title="Раздел 2", level=1, path="Раздел 2"),
+        ],
+        blocks=[
+            TextBlock(
+                text="Первый абзац " + "А" * 400 + " КОНЕЦ_СЕКЦИИ_1\x00", section_index=0, page=1
+            ),
+            TextBlock(text="Второй абзац " + "Б" * 400, section_index=0, page=1),
+            TextBlock(text="Новый раздел текст", section_index=1, page=2),
+        ],
+        meta=META,
+    )
+    chunks = chunk_document(
+        doc,
+        max_chars=600,
+        overlap_chars=100,
+        split_oversized=True,
+        use_section_path=True,
+        default_section="Без раздела",
+    )
+    assert len(chunks) == 3
+    assert "КОНЕЦ_СЕКЦИИ_1" in chunks[1].content
+    assert "КОНЕЦ_СЕКЦИИ_1" not in chunks[2].content
+    assert all("\x00" not in c.content for c in chunks)

@@ -15,6 +15,26 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(
+            text(
+                "ALTER TABLE papers ADD COLUMN IF NOT EXISTS "
+                "parse_status VARCHAR(32) NOT NULL DEFAULT 'pending'"
+            )
+        )
+        await conn.execute(text("ALTER TABLE papers ADD COLUMN IF NOT EXISTS parse_error TEXT"))
+        await conn.execute(text("ALTER TABLE chunks ALTER COLUMN section TYPE text"))
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chunks_embedding_hnsw "
+                "ON chunks USING hnsw (embedding vector_cosine_ops)"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chunks_content_tsvector_gin "
+                "ON chunks USING gin (to_tsvector('simple', content))"
+            )
+        )
 
 
 async def close_db() -> None:

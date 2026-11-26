@@ -7,11 +7,13 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -55,6 +57,8 @@ class PaperModel(Base):
     access_status: Mapped[str] = mapped_column(String(32), nullable=False)
     s3_key: Mapped[str | None] = mapped_column(String(512))
     parsed_structure: Mapped[dict | None] = mapped_column(JSONB)
+    parse_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class TopicPaperModel(Base):
@@ -71,10 +75,23 @@ class TopicPaperModel(Base):
 
 class ChunkModel(Base):
     __tablename__ = "chunks"
+    __table_args__ = (
+        Index(
+            "ix_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index(
+            "ix_chunks_content_tsvector_gin",
+            func.to_tsvector(text("'simple'"), text("content")),
+            postgresql_using="gin",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     paper_id: Mapped[UUID] = mapped_column(ForeignKey("papers.id", ondelete="CASCADE"), index=True)
-    section: Mapped[str] = mapped_column(String(255))
+    section: Mapped[str] = mapped_column(Text, default="Без раздела")
     page: Mapped[int | None] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float]] = mapped_column(Vector(1024))

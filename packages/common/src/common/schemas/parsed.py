@@ -20,6 +20,7 @@ class Section(BaseModel):
     index: int
     title: str
     level: int = 1
+    path: str | None = None
 
 
 class BlockKind(StrEnum):
@@ -87,6 +88,11 @@ class ParsedDocument(BaseModel):
         if index is None:
             return ""
         return next((s.title for s in self.sections if s.index == index), "")
+
+    def section_path(self, index: int | None) -> str:
+        if index is None:
+            return ""
+        return next((s.path or s.title for s in self.sections if s.index == index), "")
 
 
 class ChunkKind(StrEnum):

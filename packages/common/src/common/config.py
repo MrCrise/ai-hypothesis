@@ -13,7 +13,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://llm-server:8000/v1"
     llm_api_key: str = "EMPTY"
     llm_model_name: str = "default-llm"
+    embedding_base_url: str = "http://embedding-server:7997/v1"
     embedding_model_name: str = "BAAI/bge-m3"
+    embedding_dim: int = 1024
     reranker_model_name: str = "BAAI/bge-reranker-v2-m3"
 
     pdf_parser_url: str = "http://pdf-parser:5001"
@@ -21,7 +23,10 @@ class Settings(BaseSettings):
     parser_task_timeout: float = 600.0
     parser_poll_interval: float = 2.0
     parser_min_chars_per_page: int = 50
+    parser_table_mode: str = "accurate"
     chunk_max_chars: int = 1500
+    chunk_overlap_chars: int = 200
+    chunk_max_table_chars: int = 2400
     http_proxy: str | None = None
 
 
