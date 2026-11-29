@@ -36,6 +36,13 @@ async def get_funnel_stats(
     topic_id: UUID,
     session: AsyncSession = Depends(get_db_session),
 ) -> FunnelStats:
+    topic = await session.get(TopicModel, topic_id)
+    if not topic:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Topic not found",
+        )
+
     stmt = (
         select(
             func.count(TopicPaperModel.paper_id).label("total"),
@@ -58,9 +65,10 @@ async def get_funnel_stats(
     after_dedup = row.total or 0
     relevant = row.relevant or 0
     with_full_text = row.with_full_text or 0
+    found_total = max(topic.found_raw_count or 0, after_dedup)
 
     return FunnelStats(
-        found_total=after_dedup,
+        found_total=found_total,
         after_dedup=after_dedup,
         relevant=relevant,
         with_full_text=with_full_text,
