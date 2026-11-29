@@ -322,7 +322,9 @@ async def main() -> None:
             # 4. EXPLAIN ANALYZE
             print("--- EXPLAIN ANALYZE: ПОЛНОТЕКСТОВЫЙ ПОИСК (GIN) ---")
             gin_explain = await conn.fetch(
-                "EXPLAIN ANALYZE SELECT id, section, content FROM chunks WHERE to_tsvector('simple', content) @@ to_tsquery('simple', '09Г2С')"
+                "EXPLAIN ANALYZE SELECT id, section, content FROM chunks "
+                "WHERE (to_tsvector('russian', content) || to_tsvector('english', content) "
+                "|| to_tsvector('simple', content)) @@ to_tsquery('simple', '09Г2С')"
             )
             for row in gin_explain:
                 print("  " + row[0])

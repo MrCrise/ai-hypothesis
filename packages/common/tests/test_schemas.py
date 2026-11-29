@@ -353,7 +353,9 @@ def test_db_models_contain_required_tables_columns_and_multilingual_fts_index() 
     assert {"id", "topic_id", "gap_type", "description", "evidence_chunk_ids"}.issubset(gap_cols)
 
     gin_index = next(
-        idx for idx in ChunkModel.__table__.indexes if idx.name == "ix_chunks_content_tsvector_gin"
+        idx
+        for idx in Base.metadata.tables[ChunkModel.__tablename__].indexes
+        if idx.name == "ix_chunks_content_tsvector_gin"
     )
     ddl = str(CreateIndex(gin_index).compile(dialect=postgresql.dialect()))
     assert "USING gin" in ddl

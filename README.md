@@ -177,12 +177,14 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ml up -
 
 ### Шаг 5. Применение миграций и проверка готовности
 
+При старте `api` инициализирует схему автоматически (`init_db()`). Для явного применения миграций Alembic с хоста (при проброшенном порте PostgreSQL через `docker-compose.dev.yml` или при заданном `DATABASE_URL`):
+
 ```bash
 # Применение миграций Alembic на чистой БД PostgreSQL
-docker compose exec api uv run alembic upgrade head
+uv run alembic upgrade head
 
-# Проверка здоровья API
-curl -f http://127.0.0.1:8000/health
+# Проверка готовности API (PostgreSQL, pgvector, SeaweedFS)
+curl -f http://127.0.0.1:8000/health/ready
 
 # Проверка статуса всех контейнеров (у ML-сервисов период прогрева start_period=120s)
 docker compose ps
