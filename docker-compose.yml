@@ -26,18 +26,24 @@ services:
   pdf-parser:
     image: quay.io/docling-project/docling-serve:v1.38.2
     profiles: ["ml"]
-    networks:
-      - internal_net
-
-  embedding-server:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
-    profiles: ["ml"]
-    command: --model-id ${EMBEDDING_MODEL_PATH:-BAAI/bge-m3} --port 7997
+    environment:
+      HF_HUB_OFFLINE: "1"
+      DOCLING_SERVE_ARTIFACTS_PATH: ${DOCLING_SERVE_ARTIFACTS_PATH:-/models/docling}
+      DOCLING_ARTIFACTS_PATH: ${DOCLING_SERVE_ARTIFACTS_PATH:-/models/docling}
     volumes:
-      - teidata:/data
-      - ./models:/models:ro
+      - ./models/docling:/models/docling:ro
     networks:
       - internal_net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:5001/health || python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/health')\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
 
   llm-server:
     image: ghcr.io/ggml-org/llama.cpp:${LLAMA_CPP_IMAGE_TAG:-server-cuda}
@@ -103,6 +109,9 @@ services:
       retries: 10
       start_period: 120s
 
+  # Запускается по умолчанию при `docker compose up`.
+  # В режиме OFFLINE_MODE=true (закрытый контур без интернета) оркестратор не требует
+  # egress-gateway; стек можно поднимать с `--scale egress-gateway=0` или без этого сервиса.
   egress-gateway:
     build:
       context: ./services/egress-gateway
@@ -120,7 +129,10 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      OFFLINE_MODE: ${OFFLINE_MODE:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -136,11 +148,12 @@ services:
       context: .
       dockerfile: services/orchestrator/Dockerfile
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      OFFLINE_MODE: ${OFFLINE_MODE:-false}
     depends_on:
       postgres:
-        condition: service_healthy
-      egress-gateway:
         condition: service_healthy
     networks:
       - internal_net
@@ -155,4 +168,3 @@ networks:
 volumes:
   pgdata:
   s3data:
-  teidata:
