@@ -55,8 +55,12 @@
 - **THEN** общий `asyncio.Lock` сериализует выполнение прямого прохода на GPU, исключая ошибку CUDA Out of Memory
 
 ### Requirement: Service Health and Readiness Probes
-Серверы инференса SHALL предоставлять эндпоинты `/health` для проверки доступности и готовности с периодом прогрева start_period 120s.
+Серверы инференса SHALL предоставлять эндпоинты `/health` для проверки доступности и готовности с периодом прогрева start_period 120s. В рабочем режиме (без тестового фоллбэка) при незагруженных весах (`models_loaded=False`) микросервис `ml-inference` SHALL возвращать HTTP `503 Service Unavailable` на `/health`, `/v1/embeddings` и `/v1/rerank`.
 
 #### Scenario: Health Check When Ready
 - **WHEN** сервис завершил прогрев моделей в течение `start_period: 120s`
 - **THEN** GET-запрос на `/health` возвращает статус 200 OK со статусом готовности
+
+#### Scenario: Service Unavailable Before Models Loaded
+- **WHEN** веса моделей не загружены (`models_loaded=False`) и поступает запрос на `/health`, `/v1/embeddings` или `/v1/rerank`
+- **THEN** сервис отклоняет запрос со статусом `503 Service Unavailable` без генерации синтетических векторов
