@@ -1,7 +1,11 @@
+from pathlib import Path
+
+import pytest
 from common.config import Settings
 
 
-def test_parser_defaults() -> None:
+def test_parser_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
     s = Settings()
     assert s.pdf_parser_url == "http://pdf-parser:5001"
     assert s.parser_task_timeout > s.parser_http_timeout > 0

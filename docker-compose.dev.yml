@@ -9,6 +9,7 @@ services:
       - dev_host_net
 
   seaweedfs:
+    command: "server -s3 -dir=/data -ip.bind=0.0.0.0"
     ports:
       - "127.0.0.1:8333:8333"
     networks:
