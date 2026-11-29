@@ -1,8 +1,18 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from common.schemas.hypothesis import NonEmptyStr
+
+DEFAULT_RANKING_WEIGHTS: dict[str, float] = {
+    "novelty": 0.25,
+    "verifiability": 0.25,
+    "expected_effect": 0.25,
+    "verification_cost": 0.25,
+}
 
 
 class TaskStage(StrEnum):
@@ -19,12 +29,30 @@ class TaskStage(StrEnum):
     FAILED = "failed"
 
 
+class RankingWeights(BaseModel):
+    novelty: float = Field(default=0.25, ge=0.0)
+    verifiability: float = Field(default=0.25, ge=0.0)
+    expected_effect: float = Field(default=0.25, ge=0.0)
+    verification_cost: float = Field(default=0.25, ge=0.0)
+
+
 class TopicCreateRequest(BaseModel):
-    query: str
+    query: NonEmptyStr
     year_from: int | None = None
     year_to: int | None = None
     languages: list[str] = Field(default_factory=lambda: ["ru", "en"])
     publication_types: list[str] = Field(default_factory=list)
+    ranking_weights: dict[str, float] | None = None
+
+    @model_validator(mode="after")
+    def _validate_year_range(self) -> Self:
+        if (
+            self.year_from is not None
+            and self.year_to is not None
+            and self.year_from > self.year_to
+        ):
+            raise ValueError("year_from must be less than or equal to year_to")
+        return self
 
 
 class SubQuestionPlan(BaseModel):
@@ -39,8 +67,34 @@ class SearchPlan(BaseModel):
     approved: bool = False
 
 
+class TopicOverviewSchema(BaseModel):
+    overview_id: UUID
+    topic_id: UUID
+    summary: str | None = None
+    subtopics: list[dict[str, Any]] = Field(default_factory=list)
+    established_findings: list[dict[str, Any]] = Field(default_factory=list)
+    contradictions: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class TopicGapSchema(BaseModel):
+    gap_id: UUID
+    topic_id: UUID
+    gap_type: NonEmptyStr
+    description: NonEmptyStr
+    evidence_chunk_ids: list[UUID] = Field(default_factory=list)
+    created_at: datetime | None = None
+
+
 class TopicStatusResponse(BaseModel):
     topic_id: UUID
     query: str
     stage: TaskStage
     created_at: datetime
+    year_from: int | None = None
+    year_to: int | None = None
+    languages: list[str] = Field(default_factory=lambda: ["ru", "en"])
+    publication_types: list[str] = Field(default_factory=list)
+    found_raw_count: int = 0
+    ranking_weights: dict[str, float] = Field(default_factory=lambda: dict(DEFAULT_RANKING_WEIGHTS))

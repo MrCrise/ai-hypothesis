@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from common.db.models import TopicModel
+from common.db.models import DEFAULT_RANKING_WEIGHTS, TopicModel
 from common.db.session import get_db_session
 from common.schemas.topic import (
     SearchPlan,
@@ -15,21 +15,51 @@ from sqlalchemy.ext.asyncio import AsyncSession
 router = APIRouter(prefix="/topics", tags=["topics"])
 
 
-@router.post("", response_model=TopicStatusResponse, status_code=status.HTTP_201_CREATED)
-async def create_topic(
-    req: TopicCreateRequest,
-    session: AsyncSession = Depends(get_db_session),
-) -> TopicStatusResponse:
-    topic = TopicModel(query=req.query, stage=TaskStage.PLANNING.value, search_plan={})
-    session.add(topic)
-    await session.commit()
-    await session.refresh(topic)
+def _topic_to_response(topic: TopicModel) -> TopicStatusResponse:
     return TopicStatusResponse(
         topic_id=topic.id,
         query=topic.query,
         stage=TaskStage(topic.stage),
         created_at=topic.created_at,
+        year_from=topic.year_from,
+        year_to=topic.year_to,
+        languages=list(topic.languages) if topic.languages is not None else ["ru", "en"],
+        publication_types=(
+            list(topic.publication_types) if topic.publication_types is not None else []
+        ),
+        found_raw_count=topic.found_raw_count or 0,
+        ranking_weights=(
+            dict(topic.ranking_weights)
+            if topic.ranking_weights is not None
+            else dict(DEFAULT_RANKING_WEIGHTS)
+        ),
     )
+
+
+@router.post("", response_model=TopicStatusResponse, status_code=status.HTTP_201_CREATED)
+async def create_topic(
+    req: TopicCreateRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> TopicStatusResponse:
+    topic = TopicModel(
+        query=req.query,
+        stage=TaskStage.PLANNING.value,
+        search_plan={},
+        year_from=req.year_from,
+        year_to=req.year_to,
+        languages=list(req.languages),
+        publication_types=list(req.publication_types),
+        found_raw_count=0,
+        ranking_weights=(
+            dict(req.ranking_weights)
+            if req.ranking_weights is not None
+            else dict(DEFAULT_RANKING_WEIGHTS)
+        ),
+    )
+    session.add(topic)
+    await session.commit()
+    await session.refresh(topic)
+    return _topic_to_response(topic)
 
 
 @router.get("", response_model=list[TopicStatusResponse])
@@ -38,15 +68,7 @@ async def list_topics(
 ) -> list[TopicStatusResponse]:
     result = await session.execute(select(TopicModel).order_by(TopicModel.created_at.desc()))
     topics = result.scalars().all()
-    return [
-        TopicStatusResponse(
-            topic_id=t.id,
-            query=t.query,
-            stage=TaskStage(t.stage),
-            created_at=t.created_at,
-        )
-        for t in topics
-    ]
+    return [_topic_to_response(t) for t in topics]
 
 
 @router.get("/{topic_id}", response_model=TopicStatusResponse)
@@ -57,12 +79,7 @@ async def get_topic(
     topic = await session.get(TopicModel, topic_id)
     if not topic:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
-    return TopicStatusResponse(
-        topic_id=topic.id,
-        query=topic.query,
-        stage=TaskStage(topic.stage),
-        created_at=topic.created_at,
-    )
+    return _topic_to_response(topic)
 
 
 @router.put("/{topic_id}/plan", response_model=SearchPlan)
