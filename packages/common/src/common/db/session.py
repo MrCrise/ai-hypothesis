@@ -4,7 +4,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from common.config import settings
-from common.db.models import Base
+from common.db.models import MULTILINGUAL_FTS_EXPRESSION, Base
 from common.schemas.health import ComponentHealth, ComponentStatus
 
 engine = create_async_engine(settings.database_url, echo=False, pool_pre_ping=True)
@@ -15,6 +15,34 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("ALTER TABLE topics ADD COLUMN IF NOT EXISTS year_from INTEGER"))
+        await conn.execute(text("ALTER TABLE topics ADD COLUMN IF NOT EXISTS year_to INTEGER"))
+        await conn.execute(
+            text(
+                "ALTER TABLE topics ADD COLUMN IF NOT EXISTS "
+                'languages JSONB NOT NULL DEFAULT \'["ru", "en"]\'::jsonb'
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE topics ADD COLUMN IF NOT EXISTS "
+                "publication_types JSONB NOT NULL DEFAULT '[]'::jsonb"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE topics ADD COLUMN IF NOT EXISTS "
+                "found_raw_count INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE topics ADD COLUMN IF NOT EXISTS "
+                "ranking_weights JSONB NOT NULL DEFAULT "
+                '\'{"novelty": 0.25, "verifiability": 0.25, '
+                '"expected_effect": 0.25, "verification_cost": 0.25}\'::jsonb'
+            )
+        )
         await conn.execute(
             text(
                 "ALTER TABLE papers ADD COLUMN IF NOT EXISTS "
@@ -22,6 +50,24 @@ async def init_db() -> None:
             )
         )
         await conn.execute(text("ALTER TABLE papers ADD COLUMN IF NOT EXISTS parse_error TEXT"))
+        await conn.execute(
+            text(
+                "ALTER TABLE hypotheses ADD COLUMN IF NOT EXISTS "
+                "addressed_gap_id UUID REFERENCES topic_gaps(id) ON DELETE SET NULL"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_hypotheses_addressed_gap_id "
+                "ON hypotheses (addressed_gap_id)"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE hypotheses ADD COLUMN IF NOT EXISTS "
+                "score_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb"
+            )
+        )
         await conn.execute(text("ALTER TABLE chunks ALTER COLUMN section TYPE text"))
         await conn.execute(
             text(
@@ -31,8 +77,23 @@ async def init_db() -> None:
         )
         await conn.execute(
             text(
+                "DO $$ "
+                "BEGIN "
+                "IF EXISTS ("
+                "SELECT 1 FROM pg_indexes "
+                "WHERE tablename = 'chunks' "
+                "AND indexname = 'ix_chunks_content_tsvector_gin' "
+                "AND indexdef NOT LIKE '%russian%'"
+                ") THEN "
+                "DROP INDEX ix_chunks_content_tsvector_gin; "
+                "END IF; "
+                "END $$;"
+            )
+        )
+        await conn.execute(
+            text(
                 "CREATE INDEX IF NOT EXISTS ix_chunks_content_tsvector_gin "
-                "ON chunks USING gin (to_tsvector('simple', content))"
+                f"ON chunks USING gin ({MULTILINGUAL_FTS_EXPRESSION})"
             )
         )
 

@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     chunk_max_chars: int = 1500
     chunk_overlap_chars: int = 200
     chunk_max_table_chars: int = 2400
+    offline_mode: bool = False
     http_proxy: str | None = None
     egress_timeout: float = 30.0
 

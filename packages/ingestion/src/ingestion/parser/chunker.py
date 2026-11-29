@@ -1,4 +1,4 @@
-"""ParsedDocument → чанки для `chunks` (ФТ-16): текст по разделам, таблица — отдельный чанк."""
+"""ParsedDocument → чанки для `chunks` (ФТ-12): текст по разделам, таблица — отдельный чанк."""
 
 from __future__ import annotations
 

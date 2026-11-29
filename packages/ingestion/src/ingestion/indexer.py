@@ -1,4 +1,4 @@
-"""Индексация разобранных документов: нарезка на чанки, получение эмбеддингов и запись в БД (ФТ-16)."""
+"""Индексация разобранных документов: нарезка на чанки, получение эмбеддингов и запись в БД (ФТ-12)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from uuid import UUID
 
 from common.config import settings
 from common.db.models import ChunkModel, PaperModel
+from common.inference import InferenceClient
 from common.schemas.parsed import ParsedChunk, ParsedDocument
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ingestion.embedder import EmbeddingClient
 from ingestion.parser.chunker import chunk_document
 
 
@@ -32,18 +32,27 @@ async def index_parsed_document(
     session: AsyncSession,
     paper: PaperModel,
     doc: ParsedDocument,
-    embedder: EmbeddingClient | None = None,
+    inference_client: InferenceClient | None = None,
 ) -> int:
     chunks = build_rag_chunks(doc)
     if not chunks:
         await session.execute(delete(ChunkModel).where(ChunkModel.paper_id == paper.id))
         return 0
 
-    active_embedder = embedder or EmbeddingClient()
     embed_inputs = [
         f"Title: {paper.title or ''}\nSection: {c.section}\n\n{c.content}" for c in chunks
     ]
-    embeddings = await active_embedder.get_embeddings(embed_inputs)
+    if inference_client is not None:
+        embeddings = await inference_client.embed_documents(embed_inputs)
+    else:
+        async with InferenceClient() as client:
+            embeddings = await client.embed_documents(embed_inputs)
+
+    for emb in embeddings:
+        if len(emb) != settings.embedding_dim:
+            raise ValueError(
+                f"Expected embedding dimension {settings.embedding_dim}, got {len(emb)}"
+            )
 
     await session.execute(delete(ChunkModel).where(ChunkModel.paper_id == paper.id))
 
@@ -66,11 +75,11 @@ async def index_paper_chunks(
     session: AsyncSession,
     paper_id: UUID,
     parsed_doc: dict[str, Any],
-    embedder: EmbeddingClient | None = None,
+    inference_client: InferenceClient | None = None,
 ) -> int:
     paper = await session.get(PaperModel, paper_id)
     if not paper:
         raise ValueError(f"Paper {paper_id} not found")
 
     doc = ParsedDocument.model_validate(parsed_doc)
-    return await index_parsed_document(session, paper, doc, embedder=embedder)
+    return await index_parsed_document(session, paper, doc, inference_client=inference_client)

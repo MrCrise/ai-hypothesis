@@ -100,11 +100,11 @@ async def fetch_open_metallurgy_pdf(client: httpx.AsyncClient) -> tuple[str, byt
 
 
 async def wait_for_services(client: httpx.AsyncClient) -> None:
-    logger.info("Проверка доступности контейнеров (api, pdf-parser, embedding-server)...")
+    logger.info("Проверка доступности контейнеров (api, pdf-parser, ml-inference)...")
     for _ in range(90):
         api_ready = False
         docling_ready = False
-        tei_ready = False
+        ml_inference_ready = False
         try:
             r = await client.get("http://localhost:8000/health/ready", timeout=5.0)
             if r.status_code == 200:
@@ -120,18 +120,19 @@ async def wait_for_services(client: httpx.AsyncClient) -> None:
             logger.debug(f"docling not ready: {ex}")
 
         try:
-            r = await client.get("http://localhost:7997/health", timeout=5.0)
+            r = await client.get("http://localhost:8081/health", timeout=5.0)
             if r.status_code == 200:
-                tei_ready = True
+                ml_inference_ready = True
         except Exception as ex:
-            logger.debug(f"tei not ready: {ex}")
+            logger.debug(f"ml-inference not ready: {ex}")
 
-        if api_ready and docling_ready and tei_ready:
-            logger.info("Все сервисы (API, docling-serve, embedding-server) полностью готовы!")
+        if api_ready and docling_ready and ml_inference_ready:
+            logger.info("Все сервисы (API, docling-serve, ml-inference) полностью готовы!")
             return
 
         logger.info(
-            f"Ожидание готовности: api={api_ready}, docling={docling_ready}, tei={tei_ready}..."
+            "Ожидание готовности: "
+            f"api={api_ready}, docling={docling_ready}, ml_inference={ml_inference_ready}..."
         )
         await asyncio.sleep(3)
 
@@ -321,7 +322,9 @@ async def main() -> None:
             # 4. EXPLAIN ANALYZE
             print("--- EXPLAIN ANALYZE: ПОЛНОТЕКСТОВЫЙ ПОИСК (GIN) ---")
             gin_explain = await conn.fetch(
-                "EXPLAIN ANALYZE SELECT id, section, content FROM chunks WHERE to_tsvector('simple', content) @@ to_tsquery('simple', '09Г2С')"
+                "EXPLAIN ANALYZE SELECT id, section, content FROM chunks "
+                "WHERE (to_tsvector('russian', content) || to_tsvector('english', content) "
+                "|| to_tsvector('simple', content)) @@ to_tsquery('simple', '09Г2С')"
             )
             for row in gin_explain:
                 print("  " + row[0])
