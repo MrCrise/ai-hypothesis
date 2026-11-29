@@ -11,10 +11,17 @@ from common.inference.schemas import RerankResult
 from transformers import AutoModel, AutoModelForCausalLM, AutoTokenizer
 
 
+class ModelNotLoadedError(RuntimeError):
+    """Raised when inference is requested before model weights are loaded."""
+
+
 def last_token_pooling(
     last_hidden_state: torch.Tensor, attention_mask: torch.Tensor
 ) -> torch.Tensor:
-    """Extract representation of the last non-padded token."""
+    """Extract representation of the last non-padded token (supports left and right padding)."""
+    left_padding = attention_mask[:, -1].sum() == attention_mask.shape[0]
+    if left_padding:
+        return last_hidden_state[:, -1]
     sequence_lengths = attention_mask.sum(dim=1) - 1
     batch_size = last_hidden_state.shape[0]
     return last_hidden_state[
@@ -31,6 +38,7 @@ class MLEngine:
         embedding_dim: int | None = None,
         embedding_model_path: str | None = None,
         reranker_model_path: str | None = None,
+        allow_fallback: bool = False,
     ) -> None:
         self.device = device or settings.ml_inference_device
         self.embedding_dim = embedding_dim or settings.embedding_dim
@@ -40,6 +48,7 @@ class MLEngine:
         self.reranker_model_path = reranker_model_path or os.path.join(
             settings.models_dir, "hf", settings.reranker_model_name.replace("/", "_")
         )
+        self.allow_fallback = allow_fallback
 
         if self.device == "cpu":
             torch.set_num_threads(settings.torch_num_threads)
@@ -88,8 +97,7 @@ class MLEngine:
             self.yes_id = self.reranker_tokenizer.convert_tokens_to_ids("yes")
             self.no_id = self.reranker_tokenizer.convert_tokens_to_ids("no")
 
-        if self.embedding_model is not None or self.reranker_model is not None:
-            self.models_loaded = True
+        self.models_loaded = self.embedding_model is not None and self.reranker_model is not None
 
     def compute_embeddings(
         self,
@@ -99,8 +107,12 @@ class MLEngine:
         if not texts:
             return []
 
-        # If models are not loaded (e.g. in synthetic testing), provide deterministic normalized fallback vectors
         if self.embedding_model is None or self.embedding_tokenizer is None:
+            if not self.allow_fallback:
+                raise ModelNotLoadedError(
+                    "Embedding model weights are not loaded. "
+                    "Ensure models are downloaded and load_models() succeeded."
+                )
             dim = self.embedding_dim or 1024
             rng = np.random.default_rng(42)
             arr = rng.standard_normal((len(texts), dim)).astype(np.float32)
@@ -141,13 +153,17 @@ class MLEngine:
         if not documents:
             return []
 
-        # Synthetic fallback if models not loaded
         if (
             self.reranker_model is None
             or self.reranker_tokenizer is None
             or self.yes_id is None
             or self.no_id is None
         ):
+            if not self.allow_fallback:
+                raise ModelNotLoadedError(
+                    "Reranker model weights are not loaded. "
+                    "Ensure models are downloaded and load_models() succeeded."
+                )
             results = [
                 RerankResult(
                     index=i,

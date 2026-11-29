@@ -202,3 +202,18 @@ async def test_client_rerank_cohere_format() -> None:
     assert results[0].relevance_score == 0.94
     assert results[0].document == "Paper B"
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_client_disables_trust_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://egress-gateway:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://egress-gateway:3128")
+
+    client = InferenceClient(
+        llm_base_url="http://llm-server:8080/v1",
+        ml_inference_base_url="http://ml-inference:8081",
+    )
+    http_client = client._get_client()
+    assert http_client._trust_env is False
+    assert not http_client._mounts
+    await client.close()

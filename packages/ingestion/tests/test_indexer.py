@@ -1,9 +1,11 @@
+import json
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
 import pytest
 from common.db.models import PaperModel
+from common.inference import InferenceClient
 from common.schemas.parsed import (
     DocumentFormat,
     ParsedDocument,
@@ -12,7 +14,6 @@ from common.schemas.parsed import (
     Table,
     TextBlock,
 )
-from ingestion.embedder import EmbeddingClient
 from ingestion.indexer import index_paper_chunks, index_parsed_document
 
 
@@ -67,14 +68,15 @@ async def test_index_parsed_document_replaces_old_chunks_and_excludes_refs() -> 
     mock_session = AsyncMock()
     mock_session.add_all = MagicMock()
 
-    mock_embedder = MagicMock(spec=EmbeddingClient)
+    mock_client = MagicMock(spec=InferenceClient)
     fake_vector = [0.03125] * 1024
-    mock_embedder.get_embeddings = AsyncMock(return_value=[fake_vector, fake_vector, fake_vector])
+    mock_client.embed_documents = AsyncMock(return_value=[fake_vector, fake_vector, fake_vector])
 
-    count = await index_parsed_document(mock_session, paper, doc, embedder=mock_embedder)
+    count = await index_parsed_document(mock_session, paper, doc, inference_client=mock_client)
     assert count == 3
     assert mock_session.execute.call_count == 1
     assert mock_session.add_all.call_count == 1
+    mock_client.embed_documents.assert_awaited_once()
 
     added = mock_session.add_all.call_args[0][0]
     assert len(added) == 3
@@ -85,7 +87,9 @@ async def test_index_parsed_document_replaces_old_chunks_and_excludes_refs() -> 
 
     # Idempotent reindex
     mock_session.reset_mock()
-    count_again = await index_parsed_document(mock_session, paper, doc, embedder=mock_embedder)
+    count_again = await index_parsed_document(
+        mock_session, paper, doc, inference_client=mock_client
+    )
     assert count_again == 3
     assert mock_session.execute.call_count == 1
     assert mock_session.add_all.call_count == 1
@@ -104,59 +108,74 @@ async def test_index_paper_chunks_validates_dict() -> None:
     mock_session.get.return_value = paper
     mock_session.add_all = MagicMock()
 
-    mock_embedder = MagicMock(spec=EmbeddingClient)
+    mock_client = MagicMock(spec=InferenceClient)
     fake_vector = [0.03125] * 1024
-    mock_embedder.get_embeddings = AsyncMock(return_value=[fake_vector, fake_vector, fake_vector])
+    mock_client.embed_documents = AsyncMock(return_value=[fake_vector, fake_vector, fake_vector])
 
     count = await index_paper_chunks(
         mock_session,
         paper_id,
         doc.model_dump(mode="json"),
-        embedder=mock_embedder,
+        inference_client=mock_client,
     )
     assert count == 3
 
 
-async def test_embedding_client_batches_normalizes_and_retries() -> None:
+async def test_index_parsed_document_uses_inference_client_v1_embeddings_and_retries() -> None:
     attempts = 0
+    seen_urls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
+        seen_urls.append(str(request.url))
         if attempts == 1:
-            return httpx.Response(503)
-        import json
-
+            return httpx.Response(503, text="Models loading")
         payload = json.loads(request.content)
         data = [
-            {"index": idx, "embedding": [3.0, 4.0] + [0.0] * 1022}
+            {"index": idx, "embedding": [0.6, 0.8] + [0.0] * 1022, "object": "embedding"}
             for idx, _ in enumerate(payload["input"])
         ]
-        return httpx.Response(200, json={"data": data})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = EmbeddingClient(
-            base_url="http://embedding-server:7997/v1",
-            expected_dim=1024,
-            client=http_client,
+        return httpx.Response(
+            200,
+            json={"object": "list", "model": "Qwen/Qwen3-Embedding-0.6B", "data": data},
         )
-        vecs = await client.get_embeddings(["a", "b", "c"], batch_size=2)
 
-    assert len(vecs) == 3
-    assert attempts == 3  # 1 failed + 2 succeeded batches
-    assert pytest.approx(vecs[0][0], rel=1e-6) == 0.6
-    assert pytest.approx(vecs[0][1], rel=1e-6) == 0.8
+    paper = PaperModel(
+        id=uuid4(),
+        title="Исследование коррозии стали",
+        access_status="full_text",
+        source="manual_upload",
+    )
+    doc = _sample_doc()
+    mock_session = AsyncMock()
+    mock_session.add_all = MagicMock()
+
+    client = InferenceClient(ml_inference_base_url="http://ml-inference:8081")
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        count = await index_parsed_document(mock_session, paper, doc, inference_client=client)
+    finally:
+        await client.close()
+
+    assert count == 3
+    assert attempts == 2
+    assert all(url == "http://ml-inference:8081/v1/embeddings" for url in seen_urls)
 
 
-async def test_embedding_client_rejects_wrong_dimension() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0, 2.0]}]})
+async def test_index_parsed_document_rejects_wrong_dimension() -> None:
+    paper = PaperModel(
+        id=uuid4(),
+        title="Тест",
+        access_status="full_text",
+        source="manual_upload",
+    )
+    doc = _sample_doc()
+    mock_session = AsyncMock()
+    mock_session.add_all = MagicMock()
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = EmbeddingClient(
-            base_url="http://embedding-server:7997/v1",
-            expected_dim=1024,
-            client=http_client,
-        )
-        with pytest.raises(ValueError, match="Expected dim 1024"):
-            await client.get_embeddings(["test"])
+    mock_client = MagicMock(spec=InferenceClient)
+    mock_client.embed_documents = AsyncMock(return_value=[[1.0, 2.0], [1.0, 2.0], [1.0, 2.0]])
+
+    with pytest.raises(ValueError, match="Expected embedding dimension 1024"):
+        await index_parsed_document(mock_session, paper, doc, inference_client=mock_client)
