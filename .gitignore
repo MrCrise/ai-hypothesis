@@ -236,6 +236,9 @@ pgdata/
 seaweedfs_data/
 *.pdf
 !docs/**/*.pdf
+*.docx
+*.patch
+dump_pipeline.md
 
 # OS & IDE noise
 .DS_Store

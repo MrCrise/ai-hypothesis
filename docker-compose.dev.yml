@@ -1,0 +1,40 @@
+# Dev override: локальный проброс портов на 127.0.0.1 для запуска тестов и разработки с хоста.
+# Запуск: docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ml up -d
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - internal_net
+      - dev_host_net
+
+  seaweedfs:
+    command: "server -s3 -dir=/data -ip.bind=0.0.0.0"
+    ports:
+      - "127.0.0.1:8333:8333"
+    networks:
+      - internal_net
+      - dev_host_net
+
+  pdf-parser:
+    ports:
+      - "127.0.0.1:5001:5001"
+    networks:
+      - internal_net
+      - dev_host_net
+
+  embedding-server:
+    ports:
+      - "127.0.0.1:7997:7997"
+    networks:
+      - internal_net
+      - dev_host_net
+
+  api:
+    networks:
+      - internal_net
+      - dev_host_net
+
+networks:
+  dev_host_net:
+    driver: bridge

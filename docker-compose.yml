@@ -24,8 +24,18 @@ services:
       - internal_net
 
   pdf-parser:
-    image: quay.io/docling-project/docling-serve:latest
+    image: quay.io/docling-project/docling-serve:v1.38.2
     profiles: ["ml"]
+    networks:
+      - internal_net
+
+  embedding-server:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    profiles: ["ml"]
+    command: --model-id ${EMBEDDING_MODEL_PATH:-BAAI/bge-m3} --port 7997
+    volumes:
+      - teidata:/data
+      - ./models:/models:ro
     networks:
       - internal_net
 
@@ -99,6 +109,11 @@ services:
     networks:
       - internal_net
       - egress_net
+    healthcheck:
+      test: ["CMD-SHELL", "squid -k check || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   api:
     build:
@@ -126,7 +141,7 @@ services:
       postgres:
         condition: service_healthy
       egress-gateway:
-        condition: service_started
+        condition: service_healthy
     networks:
       - internal_net
 
@@ -140,3 +155,4 @@ networks:
 volumes:
   pgdata:
   s3data:
+  teidata:
