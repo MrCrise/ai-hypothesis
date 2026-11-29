@@ -76,6 +76,7 @@ class InferenceClient:
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=10.0, read=self.llm_timeout, write=10.0, pool=30.0),
                 limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
+                trust_env=False,
             )
         return self._client
 
@@ -331,6 +332,10 @@ class InferenceClient:
             parsed = EmbeddingResponse.model_validate(resp.json())
             # Ensure order preserved by index
             sorted_data = sorted(parsed.data, key=lambda d: d.index)
+            if len(sorted_data) != len(chunk):
+                raise InferenceClientError(
+                    f"Embedding count mismatch: expected {len(chunk)}, got {len(sorted_data)}"
+                )
             all_embeddings.extend([d.embedding for d in sorted_data])
 
         return all_embeddings
