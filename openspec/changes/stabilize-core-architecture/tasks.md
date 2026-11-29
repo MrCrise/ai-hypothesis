@@ -33,4 +33,4 @@
 - [x] Создать сводный реестр лицензий `THIRD_PARTY_LICENSES.md` (Python-зависимости + Docker-образы + веса моделей, с явными пометками по Squid GPLv2, `psycopg` LGPL-3.0 и `ragas` Apache-2.0, К-13).
 
 ## 5. Verification (`qa-verifier`)
-- [ ] После интеграции всех веток выполнить `uv run pytest`, `uv run ruff check .`, `uv run ruff format . --check`, `uv run mypy packages services`, `uv run pip-licenses --fail-on="GPL;AGPL"`, `docker compose config` и `sdd-audit`.
+- [x] После интеграции всех веток выполнить `uv run pytest`, `uv run ruff check .`, `uv run ruff format . --check`, `uv run mypy packages services`, `uv run pip-licenses --fail-on="GPL;AGPL"`, `docker compose config` и `sdd-audit`.
