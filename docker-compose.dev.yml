@@ -23,9 +23,16 @@ services:
       - internal_net
       - dev_host_net
 
-  embedding-server:
+  llm-server:
     ports:
-      - "127.0.0.1:7997:7997"
+      - "127.0.0.1:8080:8080"
+    networks:
+      - internal_net
+      - dev_host_net
+
+  ml-inference:
+    ports:
+      - "127.0.0.1:8081:8081"
     networks:
       - internal_net
       - dev_host_net

@@ -8,6 +8,7 @@ COPY packages/common/pyproject.toml ./packages/common/pyproject.toml
 COPY packages/ingestion/pyproject.toml ./packages/ingestion/pyproject.toml
 COPY services/api/pyproject.toml ./services/api/pyproject.toml
 COPY services/orchestrator/pyproject.toml ./services/orchestrator/pyproject.toml
+COPY services/ml-inference/pyproject.toml ./services/ml-inference/pyproject.toml
 COPY eval/pyproject.toml ./eval/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --no-install-workspace --no-dev --package orchestrator

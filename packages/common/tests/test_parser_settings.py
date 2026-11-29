@@ -14,5 +14,5 @@ def test_parser_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
     assert s.chunk_max_chars == 1500
     assert s.chunk_overlap_chars == 200
     assert s.chunk_max_table_chars == 2400
-    assert s.embedding_base_url == "http://embedding-server:7997/v1"
+    assert s.ml_inference_base_url == "http://ml-inference:8081"
     assert s.embedding_dim == 1024
