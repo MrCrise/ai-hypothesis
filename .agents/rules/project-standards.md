@@ -6,24 +6,34 @@
 
 ## 1. Ключевые ограничения (Core Constraints — MUST NOT VIOLATE)
 
-### Лицензионная чистота (K-13)
+### Лицензионная чистота (К-13)
 - Разрешены **ТОЛЬКО** пермиссивные лицензии: **Apache 2.0, MIT, BSD, PostgreSQL License, MPL-2.0**.
-- **Строжайший запрет** на зависимости под лицензиями GPL, AGPL и их производными (включая MinIO, Neo4j Community GPL и др.).
+- **Строжайший запрет** на добавление новых зависимостей под лицензиями GPL, AGPL и их производными (включая MinIO, Neo4j Community GPL и др.).
 - Для S3-хранилища используется **SeaweedFS** (Apache-2.0).
-- Проверка лицензий зависимостей выполняется автоматически:
+- Полный сводный реестр лицензий (Docker-образы, веса ML-моделей, Python-зависимости) ведётся в [THIRD_PARTY_LICENSES.md](../../THIRD_PARTY_LICENSES.md).
+- **Текущие контролируемые исключения (требуют письменного согласования с заказчиком по Разделу 6 ТЗ):**
+  - `ubuntu/squid` в `services/egress-gateway` (**GPLv2**) — временно остаётся без замены до согласования с заказчиком (изолированный сетевой прокси-контейнер, не линкуется с кодом приложения, отключается в режиме `OFFLINE_MODE=true`).
+  - Транзитивные Python-зависимости `psycopg` / `psycopg-pool` (**LGPL-3.0-only**, подключаются через `langgraph-checkpoint-postgres` в `services/orchestrator`) — подлежат согласованию с заказчиком.
+  - `ragas 0.3.1` (только в пакете `eval`) отображается в `pip-licenses` как `UNKNOWN` из-за метаданных колеса на PyPI, но фактически распространяется под лицензией **Apache-2.0**.
+- Проверка лицензий Python-зависимостей выполняется автоматически:
   ```bash
   uv run pip-licenses --fail-on="GPL;AGPL"
   ```
 
 ### Закрытый контур и автономность (Closed Contour & Offline Mode)
 - Все внутренние сервисы разворачиваются в изолированной Docker-сети `internal_net` (`internal: true`).
-- **Единственная точка выхода во внешнюю сеть** — прокси-сервис `egress-gateway` (Squid proxy на порту 3128), подключенный одновременно к `internal_net` и `egress_net`.
-- Доступ разрешен только к доменам из белого списка (`services/egress-gateway/whitelist.txt`: OpenAlex, Semantic Scholar, Crossref, Unpaywall, CORE, J-Stage, Lens, ArXiv).
-- Сервисы инференса (`llm-server` на порту 8080 для LLM, `ml-inference` на порту 8081 для эмбеддингов и реранкера) должны функционировать на 100% автономно с локально смонтированными весами моделей (`./models:/models:ro`). Веса предварительно загружаются через `scripts/download_models.py` и загружаются в память с `HF_HUB_OFFLINE=1` и `local_files_only=True`.
+- **Единственная точка выхода во внешнюю сеть** — прокси-сервис `egress-gateway` (Squid proxy на порту `3128`, GPLv2 — на согласовании с заказчиком), подключённый одновременно к `internal_net` и `egress_net`.
+- Доступ разрешён только к доменам из белого списка (`services/egress-gateway/whitelist.txt`: OpenAlex, Semantic Scholar, Crossref, Unpaywall, CORE, J-Stage, Lens, ArXiv).
+- Поддерживается полностью автономный режим **`OFFLINE_MODE=true`** (`Settings.offline_mode`, переменная `OFFLINE_MODE` в `.env`): в этом режиме внешние запросы не требуются, а `orchestrator` не имеет жёсткой зависимости от `egress-gateway`.
+- Все ML-сервисы и парсер документов функционируют на 100% автономно с локально смонтированными весами и артефактами (`./models:/models:ro`):
+  - `llm-server` (порт `8080`, `llama.cpp`) — веса GGUF в `./models/gguf`.
+  - `ml-inference` (порт `8081`, эмбеддинги и реранкер) — веса Hugging Face в `./models/hf` с `HF_HUB_OFFLINE=1` и `local_files_only=True`.
+  - `pdf-parser` (порт `5001`, `docling-serve`) — оффлайн-артефакты Docling в `./models/docling` (`./models/docling:/models/docling:ro`, `HF_HUB_OFFLINE=1`, `DOCLING_SERVE_ARTIFACTS_PATH=/models/docling`).
+- Веса и артефакты предварительно загружаются через `scripts/download_models.py` на этапе подготовки окружения.
 
-### Защита от галлюцинаций и фактологичность (ФТ-16)
-- Ответы чата и доказательная база гипотез **ОБЯЗАНЫ** содержать прямые ссылки на точные идентификаторы фрагментов (`chunk_id`) из базы данных.
-- Запрещается генерировать гипотезы или утверждения без привязки к конкретным чанкам проиндексированных статей (`chunks`).
+### Защита от галлюцинаций и фактологичность (ФТ-15, ФТ-16)
+- Ответы чата и доказательная база гипотез **ОБЯЗАНЫ** содержать прямые ссылки на точные идентификаторы фрагментов (`chunk_id` в `SourceCitation`) из базы данных (ФТ-15).
+- Запрещается генерировать гипотезы или утверждения без привязки к конкретным чанкам проиндексированных статей (`chunks`); при отсутствии ответа в корпусе система обязана выдавать честный отказ (ФТ-16).
 
 ---
 
@@ -37,27 +47,30 @@
 ### Архитектура библиотек и сервисов
 - `packages/common`:
   - База данных: PostgreSQL 16 с расширением `pgvector`, SQLAlchemy 2.0+ (asyncio), драйвер `asyncpg`.
-  - Модели векторов: размерность 1024 (`Vector(1024)` для `Qwen3-Embedding-0.6B` с MRL-обрезкой и L2-нормализацией).
-  - Миграции: Alembic.
+  - Индексы поиска по чанкам (`chunks`): HNSW (`vector_cosine_ops`) на `Vector(1024)` (`Qwen3-Embedding-0.6B` с MRL-обрезкой и L2-нормализацией) и мультиязычный полнотекстовый GIN-индекс (`russian` + `english` + `simple`).
+  - Миграции: Alembic (полная initial-миграция для развёртывания на чистой БД).
   - S3-клиент: `aioboto3` для взаимодействия с SeaweedFS.
   - Схемы данных: Pydantic v2 (`pydantic>=2.10.0`).
-  - Унифицированный клиент инференса: `common.inference` — `InferenceClient` (семафор фоновой нагрузки `llm_bg_max_concurrency` для SLA чата <= 30с, двухшаговый structured output при active thinking, экспоненциальные ретраи) и адаптеры LangChain (`QwenChatModel`, `QwenEmbeddings`).
+  - Конфигурация: `pydantic-settings` (`Settings`, включая `offline_mode` / `OFFLINE_MODE`).
+  - Единый клиент инференса: `common.inference` — `InferenceClient` (`trust_env=False`, семафор фоновой нагрузки `llm_bg_max_concurrency` для SLA чата <= 30с, двухшаговый structured output при active thinking, экспоненциальные ретраи) и адаптеры LangChain (`QwenChatModel`, `QwenEmbeddings`). Дублирующий клиент `common.llm_client` удалён и запрещён.
 - `packages/ingestion`:
-  - Внешние коннекторы к научным базам данных (`httpx.AsyncClient` с `tenacity`).
-  - Парсинг документов: HTTP-клиент к Docling (`pdf-parser:5001`).
+  - Внешние коннекторы к научным базам данных (`httpx.AsyncClient` с прокси `egress-gateway` и `tenacity`).
+  - Парсинг документов (PDF, DOCX): HTTP-клиент к `docling-serve` (`pdf-parser:5001` с оффлайн-артефактами).
+  - Векторизация и индексация чанков (`indexer.py`) выполняются строго через единый `InferenceClient.embed_documents()` (`ml-inference:8081/v1/embeddings`).
 - `services/api`:
   - Бэкенд: FastAPI (`fastapi>=0.115.6`), ASGI-сервер `uvicorn`.
 - `services/orchestrator`:
   - Оркестрация графов: `langgraph>=0.2.60`, чекпоинты в БД через `langgraph-checkpoint-postgres>=2.0.10`.
 - `services/ml-inference`:
-  - FastAPI сервис локального инференса на порту 8081 (`transformers>=4.51.0`, `torch>=2.5.0`).
-  - Эмбеддинги: `Qwen3-Embedding-0.6B` (`AutoModel`, `padding_side="left"`, last-token pooling, обрезка до 1024, L2-нормализация).
+  - FastAPI сервис локального инференса на порту `8081` (`transformers>=4.51.0`, `torch>=2.5.0`).
+  - Эмбеддинги: `Qwen3-Embedding-0.6B` (`AutoModel`, `padding_side="left"`, корректный last-token pooling для левого паддинга, обрезка до `1024`, L2-нормализация).
   - Реранкер: `Qwen3-Reranker-0.6B` (`AutoModelForCausalLM`, раздельная токенизация тела и суффикса `<think>\n\n</think>\n\n`, `softmax` логитов токенов `yes`/`no`, возврат `relevance_score`).
+  - Fail-fast режим: при незагруженных весах (`models_loaded=False`) эндпоинты `/health`, `/v1/embeddings` и `/v1/rerank` возвращают HTTP `503 Service Unavailable` (синтетический фоллбэк запрещён в продакшене).
   - Динамический микро-батчинг (`BatchingQueueWorker`) через `asyncio.to_thread` и общий `asyncio.Lock` при `ML_INFERENCE_DEVICE=cuda`.
 - `services/llm-server`:
-  - Сервер `llama.cpp` (`ghcr.io/ggml-org/llama.cpp:server-cuda`) на порту 8080 для `Qwen3.8-27B` (GGUF) с флагами `--flash-attn on`, `--jinja`, `--reasoning-format deepseek`, `--no-context-shift`, `--cont-batching`.
+  - Сервер `llama.cpp` (`ghcr.io/ggml-org/llama.cpp:server-cuda`) на порту `8080` для `Qwen3.8-27B` (GGUF) с флагами `--flash-attn on`, `--jinja`, `--reasoning-format deepseek`, `--no-context-shift`, `--cont-batching`.
 - `services/egress-gateway`:
-  - Контейнер Ubuntu Squid с проверкой белого списка (`dstdomain`).
+  - Контейнер `ubuntu/squid` (GPLv2 — временно сохранён до письменного согласования с заказчиком, см. `THIRD_PARTY_LICENSES.md`) с проверкой белого списка (`dstdomain`); не требуется при `OFFLINE_MODE=true`.
 - `eval`:
   - Метрики и оценка качества: `ragas>=0.2.10`, `scipy>=1.14.1`.
 

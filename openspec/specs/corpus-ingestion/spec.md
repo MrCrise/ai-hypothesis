@@ -3,7 +3,7 @@
 ## Purpose
 
 Обеспечение полного фонового цикла загрузки, хранения, векторизации и индексации научных и внутренних документов
-(PDF, DOCX) в PostgreSQL/pgvector и SeaweedFS S3 (ФТ-11, ФТ-13, ФТ-16, К-13).
+(PDF, DOCX) в PostgreSQL/pgvector и SeaweedFS S3 (ФТ-9, ФТ-10, ФТ-12, ФТ-13, К-13).
 
 ## Requirements
 
@@ -36,22 +36,26 @@
 - **THEN** парсер `docling-serve` не вызывается, старые чанки удаляются и записываются заново в рамках одной транзакции
 
 ### Requirement: Векторизация по HTTP и транзакционная индексация
-Эмбеддинги MUST запрашиваться по HTTP у OpenAI-совместимого сервера (`EmbeddingClient`, `trust_env=False`, батчинг,
-L2-нормализация, размерность `1024`, ретраи `tenacity` на `TransportError` и статусы `429, 500, 502, 503, 504`) без
-загрузки ML-моделей в память сервиса `api`. Перед записью в PostgreSQL все строки (`parsed_structure`, `section`,
-`content`) MUST очищаться от нулевых байтов `\x00`. При ошибке пайплайна MUST выполняться откат транзакции и фиксация
-статуса `failed` с описанием причины.
+Эмбеддинги MUST запрашиваться по HTTP через единый асинхронный клиент `InferenceClient.embed_documents()`
+(`packages/common/src/common/inference/`, `trust_env=False`, клиентский батчинг, ретраи `tenacity` на `TransportError`
+и статусы `429, 500, 502, 503, 504`) у локального сервиса `ml-inference` (порт `8081`, эндпоинт `/v1/embeddings`,
+модель `Qwen3-Embedding-0.6B`, MRL-размерность `1024`, L2-нормализация) без загрузки ML-моделей в память сервиса `api`.
+Перед записью в PostgreSQL все строки (`parsed_structure`, `section`, `content`) MUST очищаться от нулевых байтов `\x00`.
+При ошибке пайплайна MUST выполняться откат транзакции и фиксация статуса `failed` с описанием причины.
 
 #### Scenario: Сбой во время индексации
 - **WHEN** при вычислении эмбеддингов или сохранении чанков возникает исключение
 - **THEN** транзакция откатывается (предыдущие чанки не теряются), а у статьи сохраняется `parse_status="failed"`
 
-### Requirement: Схема БД, индексы поиска и автономный сервис эмбеддингов (К-13)
+### Requirement: Схема БД, индексы поиска и автономный сервис инференса (К-13)
 Колонка `chunks.section` MUST иметь тип `TEXT`; таблица `chunks` MUST иметь HNSW-индекс (`vector_cosine_ops`) на
-`embedding` и GIN-индекс (`to_tsvector('simple', content)`) на `content`, создаваемые через Alembic-миграцию и `init_db()`.
-Сервис `embedding-server` в `docker-compose.yml` MUST использовать ПО с пермиссивной лицензией (Apache-2.0 / MIT) и
-развёртываться внутри изолированной сети `internal_net`.
+`embedding` (`Vector(1024)`) и мультиязычный полнотекстовый GIN-индекс на `content`
+(`to_tsvector('russian', content) || to_tsvector('english', content) || to_tsvector('simple', content)`), создаваемые
+через Alembic-миграцию и `init_db()`. Сервис `ml-inference` (порт `8081`, `/v1/embeddings`, `Qwen3-Embedding-0.6B`)
+в `docker-compose.yml` MUST использовать ПО и веса моделей с пермиссивной лицензией (Apache-2.0 / MIT / BSD), работать
+в автономном режиме (`HF_HUB_OFFLINE=1`, `local_files_only=True`, `./models:/models:ro`) и развёртываться внутри
+изолированной сети `internal_net`.
 
 #### Scenario: Проверка планов запросов и лицензий
-- **WHEN** выполняются полнотекстовый поиск по термину и косинусный поиск по вектору
+- **WHEN** выполняются мультиязычный полнотекстовый поиск (русский, английский, марки сталей/термины) и косинусный поиск по вектору
 - **THEN** PostgreSQL задействует `ix_chunks_content_tsvector_gin` и `ix_chunks_embedding_hnsw`, а проверка `pip-licenses --fail-on="GPL;AGPL"` проходит без ошибок

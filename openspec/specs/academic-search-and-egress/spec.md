@@ -3,14 +3,16 @@
 ## Purpose
 
 Контролируемый доступ во внешние научные базы через `egress-gateway` (закрытый контур) и асинхронные коннекторы
-поиска научной литературы и открытых полнотекстовых PDF (ФТ-5, ФТ-6, ФТ-7, ФТ-10).
+поиска научной литературы и открытых полнотекстовых PDF (ФТ-4, ФТ-6, ФТ-10).
 
 ## Requirements
 
 ### Requirement: Изолированный Egress Gateway с белым списком и контролем портов
-Сервис `egress-gateway` (Squid на порту `3128`) MUST разрешать HTTP/HTTPS трафик (`Safe_ports 80, 443`;
-`CONNECT` только к `SSL_ports 443`) исключительно к доменам из `services/egress-gateway/whitelist.txt` и MUST
-блокировать любые другие домены и порты (`403 Forbidden`). Сервис MUST иметь `healthcheck` в `docker-compose.yml`.
+Сервис `egress-gateway` (Squid на порту `3128`; лицензия GPLv2 — временно сохранён до письменного согласования с
+заказчиком, см. `THIRD_PARTY_LICENSES.md`) MUST разрешать HTTP/HTTPS трафик (`Safe_ports 80, 443`; `CONNECT` только к
+`SSL_ports 443`) исключительно к доменам из `services/egress-gateway/whitelist.txt` и MUST блокировать любые другие
+домены и порты (`403 Forbidden`). Сервис MUST иметь `healthcheck` в `docker-compose.yml` и не должен быть жёсткой
+зависимостью в режиме `OFFLINE_MODE=true`.
 
 #### Scenario: Разрешённый домен из белого списка
 - **WHEN** запрос из `internal_net` идёт через `egress-gateway:3128` на `https://api.openalex.org` или `https://export.arxiv.org`
