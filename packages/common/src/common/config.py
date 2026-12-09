@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     llm_parallel_slots: int = 4
     llm_bg_max_concurrency: int = 3
     llm_request_timeout_seconds: float = 300.0
+    llm_enable_thinking: bool = True
+    novelty_search_limit: int = 15
+    novelty_rerank_max_candidates: int = 20
 
     # ML Inference Service (Qwen3-Embedding & Qwen3-Reranker)
     models_dir: str = "./models"

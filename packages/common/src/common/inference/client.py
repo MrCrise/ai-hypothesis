@@ -256,9 +256,10 @@ class InferenceClient:
         response_model: type[T],
         model: str | None = None,
         temperature: float = 0.0,
-        enable_thinking: bool = True,
+        enable_thinking: bool | None = None,
         priority: Literal["high", "background"] = "background",
     ) -> T:
+        use_thinking = settings.llm_enable_thinking if enable_thinking is None else enable_thinking
         schema = response_model.model_json_schema()
         schema_json = json.dumps(schema, ensure_ascii=False)
         response_format = {
@@ -266,7 +267,7 @@ class InferenceClient:
             "json_schema": {"name": response_model.__name__, "schema": schema},
         }
 
-        if not enable_thinking:
+        if not use_thinking:
             system_instruction = (
                 f"\nYou MUST output valid JSON complying with the following schema:\n{schema_json}"
             )

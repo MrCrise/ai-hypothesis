@@ -86,8 +86,22 @@ async def test_chat_uses_shared_lifespan_client_and_narrow_error_handling(
 
 
 def test_parse_search_plan_returns_none_for_malformed_payload() -> None:
+    from api.routers.topics import _parse_task_stage
+    from common.schemas.topic import TaskStage
+    from orchestrator.graphs.main_pipeline import Scores
+
     topic = TopicModel(id=uuid4(), query="Steel", search_plan={"broken": True})
     assert _parse_search_plan(topic) is None
+    assert _parse_task_stage("analysis") == TaskStage.OVERVIEW
+    assert _parse_task_stage("unknown_legacy") == TaskStage.FAILED
+
+    normalized = Scores.model_validate(
+        {"novelty": 0.8, "verifiability": 3.0, "expected_effect": 80, "verification_cost": 10.0}
+    )
+    assert normalized.novelty == 0.8
+    assert normalized.verifiability == 0.6
+    assert normalized.expected_effect == 0.8
+    assert normalized.verification_cost == 1.0
 
 
 def test_build_search_terms_routes_scripts_for_multiterm_queries() -> None:

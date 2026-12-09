@@ -27,6 +27,20 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/topics", tags=["topics"])
 
 
+_LEGACY_STAGE_MAP: dict[str, TaskStage] = {
+    "analysis": TaskStage.OVERVIEW,
+}
+
+
+def _parse_task_stage(raw_stage: str) -> TaskStage:
+    try:
+        return TaskStage(raw_stage)
+    except ValueError:
+        mapped = _LEGACY_STAGE_MAP.get(raw_stage, TaskStage.FAILED)
+        logger.warning("Mapping legacy or unknown topic stage %r to %s", raw_stage, mapped.value)
+        return mapped
+
+
 def _parse_search_plan(topic: TopicModel) -> SearchPlan | None:
     if not topic.search_plan:
         return None
@@ -41,7 +55,7 @@ def _topic_to_response(topic: TopicModel) -> TopicStatusResponse:
     return TopicStatusResponse(
         topic_id=topic.id,
         query=topic.query,
-        stage=TaskStage(topic.stage),
+        stage=_parse_task_stage(topic.stage),
         search_plan=_parse_search_plan(topic),
         execution_error=topic.execution_error,
         created_at=topic.created_at,

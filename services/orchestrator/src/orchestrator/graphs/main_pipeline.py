@@ -42,7 +42,7 @@ from ingestion.indexer import build_rag_chunks
 from ingestion.parser import parse_document
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -58,7 +58,7 @@ class Selection(BaseModel):
 
 class Gap(BaseModel):
     description: str = Field(min_length=1)
-    evidence_chunk_ids: list[UUID] = Field(min_length=1)
+    evidence_ids: list[int] = Field(min_length=1)
 
 
 class Overview(BaseModel):
@@ -105,6 +105,21 @@ class Scores(BaseModel):
     verifiability: float = Field(ge=0, le=1)
     expected_effect: float = Field(ge=0, le=1)
     verification_cost: float = Field(ge=0, le=1)
+
+    @field_validator(
+        "novelty", "verifiability", "expected_effect", "verification_cost", mode="before"
+    )
+    @classmethod
+    def _normalize_scale(cls, value: Any) -> Any:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            num = float(value)
+            if 1.0 < num <= 5.0:
+                return round(num / 5.0, 4)
+            if 5.0 < num <= 10.0:
+                return round(num / 10.0, 4)
+            if 10.0 < num <= 100.0:
+                return round(num / 100.0, 4)
+        return value
 
 
 @dataclass
@@ -210,7 +225,7 @@ class TopicPipeline:
             selected = await self.client.chat_structured(
                 messages(
                     "Select indices (zero-based) of papers relevant to the topic.",
-                    [topic.query, [(p["title"], p["abstract"]) for p in batch]],
+                    [topic.query, [(p["title"], (p["abstract"] or "")[:400]) for p in batch]],
                 ),
                 Selection,
             )
@@ -352,38 +367,81 @@ class TopicPipeline:
                 .order_by(ChunkModel.paper_id, ChunkModel.id)
                 .limit(32)
             )
-            return [dict(r) for r in result.mappings()]
+            rows = [dict(r) for r in result.mappings()]
+
+        # Round-robin across papers within a safe prompt character budget so LLM calls stay
+        # inside default per-slot context limits (e.g. 8192 tokens/slot on llama.cpp).
+        by_paper: dict[UUID, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_paper.setdefault(row["paper_id"], []).append(row)
+        ordered: list[dict[str, Any]] = []
+        while by_paper:
+            for pid in list(by_paper):
+                ordered.append(by_paper[pid].pop(0))
+                if not by_paper[pid]:
+                    del by_paper[pid]
+
+        selected: list[dict[str, Any]] = []
+        total_chars = 0
+        for row in ordered:
+            chunk_len = len(row["content"])
+            if selected and (len(selected) >= 10 or total_chars + chunk_len > 9000):
+                break
+            selected.append(row)
+            total_chars += chunk_len
+        return selected
 
     async def overview(self, topic: TopicModel) -> Transition:
         evidence = await self.evidence(topic)
+        evidence_map = {idx: r for idx, r in enumerate(evidence, start=1)}
         summary = (
             await self.client.chat_structured(
                 messages(
-                    "Составь краткий обзор и выяви пробелы, привязав каждый к переданным chunk_id.",
-                    [topic.query, evidence],
+                    "Составь краткий обзор и выяви 1–4 исследовательских пробела, указав в "
+                    "evidence_ids числовые id подтверждающих фрагментов из списка sources.",
+                    {
+                        "topic_query": topic.query,
+                        "sources": [
+                            {
+                                "id": idx,
+                                "title": r["title"],
+                                "section": r["section"],
+                                "text": r["content"],
+                            }
+                            for idx, r in evidence_map.items()
+                        ],
+                    },
                 ),
                 Overview,
             )
-            if evidence
+            if evidence_map
             else Overview(
                 summary="В корпусе недостаточно фрагментов для обоснованных гипотез.", gaps=[]
             )
         )
-        known = {r["chunk_id"] for r in evidence}
         gaps = [
             TopicGapModel(
                 id=uuid4(),
                 topic_id=topic.id,
                 gap_type="evidence_gap",
                 description=g.description,
-                evidence_chunk_ids=[str(i) for i in g.evidence_chunk_ids],
+                evidence_chunk_ids=[
+                    str(evidence_map[i]["chunk_id"]) for i in dict.fromkeys(g.evidence_ids)
+                ],
             )
             for g in summary.gaps
-            if set(g.evidence_chunk_ids) <= known
+            if set(g.evidence_ids) <= evidence_map.keys()
         ]
 
         async def save(session: AsyncSession, row: TopicModel) -> None:
-            session.add(TopicOverviewModel(topic_id=row.id, summary=summary.summary))
+            await session.execute(
+                insert(TopicOverviewModel)
+                .values(topic_id=row.id, summary=summary.summary)
+                .on_conflict_do_update(
+                    index_elements=[TopicOverviewModel.topic_id],
+                    set_={"summary": summary.summary},
+                )
+            )
             session.add_all(gaps)
 
         return Transition("hypotheses", {"gaps": {str(g.id): g.description for g in gaps}}, save)
@@ -521,7 +579,7 @@ class TopicPipeline:
                             ).strip()
                     return Transition("ranking", {"hypotheses": items})
             else:
-                works = deduplicate_papers(await self.search(topic, 50))
+                works = deduplicate_papers(await self.search(topic, settings.novelty_search_limit))
                 pool = [
                     p
                     for p in works
@@ -533,15 +591,19 @@ class TopicPipeline:
                     references.extend(await self.patents.find_patents(query))
                 references = list(dict.fromkeys(references))
 
+            max_rerank = max(1, settings.novelty_rerank_max_candidates)
+            references.sort(key=lambda r: bool(r[2].strip()), reverse=True)
+            rerank_pool = references[:max_rerank]
+
             for item in items:
-                if not references:
+                if not rerank_pool:
                     raise ValueError("Insufficient independent sources for novelty verification")
                 ranks = await self.client.rerank(
                     item["statement"],
-                    [title + " " + abstract for title, _, abstract in references],
+                    [title + " " + abstract for title, _, abstract in rerank_pool],
                     top_n=5,
                 )
-                nearest = [references[r.index] for r in ranks]
+                nearest = [rerank_pool[r.index] for r in ranks]
                 if not nearest:
                     raise ValueError("Reranker returned no candidates for novelty verification")
                 numbered = {
@@ -559,7 +621,7 @@ class TopicPipeline:
                                     "id": idx,
                                     "title": title,
                                     "identifier": identifier,
-                                    "abstract": abstract,
+                                    "abstract": abstract[:500],
                                 }
                                 for idx, (title, identifier, abstract) in numbered.items()
                             ],
@@ -586,14 +648,20 @@ class TopicPipeline:
                             f"{item['risks_and_limitations'].rstrip()} {note}"
                         ).strip()
                 item["novelty_verdict"] = verdict.value
-                item["nearest_works"] = [
-                    NearestWork(
-                        title=numbered[w.source_id][0],
-                        doi_or_patent_id=numbered[w.source_id][1],
-                        difference_explanation=w.difference_explanation,
-                    ).model_dump()
-                    for w in check.nearest_works
-                ]
+                seen_sources: set[int] = set()
+                unique_works = []
+                for w in check.nearest_works:
+                    if w.source_id in seen_sources:
+                        continue
+                    seen_sources.add(w.source_id)
+                    unique_works.append(
+                        NearestWork(
+                            title=numbered[w.source_id][0],
+                            doi_or_patent_id=numbered[w.source_id][1],
+                            difference_explanation=w.difference_explanation,
+                        ).model_dump()
+                    )
+                item["nearest_works"] = unique_works
         return Transition("ranking", {"hypotheses": items})
 
     async def ranking(self, topic: TopicModel) -> Transition:
@@ -602,7 +670,8 @@ class TopicPipeline:
             h = HypothesisSchema.model_validate(payload)
             scores = await self.client.chat_structured(
                 messages(
-                    "Оцени компоненты от 0 до 1. Для стоимости проверки 1 означает наименьшие затраты.",
+                    "Оцени 4 компонента числами строго в диапазоне от 0.0 до 1.0 (например, 0.75). "
+                    "Не используй шкалу 1–5 или 1–10. Для verification_cost 1.0 означает наименьшие затраты.",
                     payload,
                 ),
                 Scores,

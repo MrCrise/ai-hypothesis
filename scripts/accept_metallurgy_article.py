@@ -81,11 +81,16 @@ async def run(pdf_path: Path, report_path: Path, api_base: str, timeout: float) 
                     raise RuntimeError("Invalid citation source or PDF page")
                 if citation["quote"] not in chunk["content"]:
                     raise RuntimeError("Citation not found in the indexed fragment")
-                with pdf[page - 1] as pdf_page, pdf_page.get_textpage() as text_page:
+                pdf_page = pdf[page - 1]
+                text_page = pdf_page.get_textpage()
+                try:
                     if normalize_pdf_text(citation["quote"]) not in normalize_pdf_text(
                         text_page.get_text_range()
                     ):
                         raise RuntimeError(f"Citation not found on PDF page {page}")
+                finally:
+                    text_page.close()
+                    pdf_page.close()
                 print(f"PDF page {page}: {citation['quote']}", flush=True)
         print(answer["answer"], flush=True)
 

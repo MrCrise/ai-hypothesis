@@ -79,7 +79,7 @@ async def test_worker_recovery_and_report(
         if model is Overview:
             return Overview(
                 summary="Обзор результатов",
-                gaps=[Gap(description="Пробел", evidence_chunk_ids=[data[1][0]["chunk_id"]])],
+                gaps=[Gap(description="Пробел", evidence_ids=[1])],
             )
         if model is Drafts:
             return Drafts.model_validate(
@@ -189,7 +189,12 @@ async def test_worker_recovery_and_report(
             assert response.status_code == 200
             assert f".{fmt}" in response.headers["content-disposition"]
             if fmt == "docx":
-                content = " ".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
+                doc = Document(BytesIO(response.content))
+                assert len(doc.tables) >= 3
+                table_text = [
+                    cell.text for tbl in doc.tables for row in tbl.rows for cell in row.cells
+                ]
+                content = " ".join([*(p.text for p in doc.paragraphs), *table_text])
             else:
                 with pdfium.PdfDocument(response.content) as pdf:
                     content = " ".join(page.get_textpage().get_text_bounded() for page in pdf)
