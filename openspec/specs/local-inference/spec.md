@@ -33,11 +33,11 @@
 - **THEN** сервис объединяет их в единый проход модели до `max_batch_size` без блокировки event loop и возвращает корректные эмбеддинги
 
 ### Requirement: CausalLM Reranker Inference Service
-Микросервис инференса на порту 8081 SHALL предоставлять эндпоинт `/v1/rerank` на базе Qwen3-Reranker как CausalLM с раздельной токенизацией суффикса, токенами yes/no, опциональной инструкцией и флагом return_documents.
+Микросервис инференса на порту 8081 SHALL предоставлять эндпоинт `/v1/rerank` на базе Qwen3-Reranker как CausalLM с раздельной токенизацией суффикса, вычислением логитов только для последней позиции (`logits_to_keep=1`), микро-батчингом документов по `max_batch_size` (с сохранением исходных индексов), токенами `yes`/`no`, опциональной инструкцией и флагом `return_documents`.
 
 #### Scenario: Document Reranking with Strict Cohere Format
-- **WHEN** поступает POST-запрос на `/v1/rerank` с запросом, документами, опциональной `instruction` и `return_documents`
-- **THEN** сервис вычисляет `relevance_score` через softmax логитов токенов `yes`/`no` и возвращает результат в Cohere-формате
+- **WHEN** поступает POST-запрос на `/v1/rerank` с запросом, документами (в том числе превышающими `max_batch_size`), опциональной `instruction` и `return_documents`
+- **THEN** сервис разбивает вычисление на микро-батчи до `max_batch_size`, вычисляет `relevance_score` через softmax логитов токенов `yes`/`no` последней позиции и возвращает отсортированный результат в Cohere-формате с корректными индексами
 
 #### Scenario: Suffix Protection on Long Documents
 - **WHEN** длина документа превышает лимит контекста модели
