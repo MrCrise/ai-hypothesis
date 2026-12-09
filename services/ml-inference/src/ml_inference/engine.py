@@ -197,27 +197,35 @@ class MLEngine:
             sample_ids = prefix_ids + body_ids + suffix_ids
             tokenized_samples.append(sample_ids)
 
-        max_sample_len = max(len(s) for s in tokenized_samples)
+        max_batch_size = max(1, settings.ml_batch_max_size)
         pad_id = self.reranker_tokenizer.pad_token_id or self.reranker_tokenizer.eos_token_id or 0
+        probs: list[float] = []
 
-        # Pad left
-        padded_inputs: list[list[int]] = []
-        attention_masks: list[list[int]] = []
-        for s in tokenized_samples:
-            pad_len = max_sample_len - len(s)
-            padded_inputs.append([pad_id] * pad_len + s)
-            attention_masks.append([0] * pad_len + [1] * len(s))
+        for start in range(0, len(tokenized_samples), max_batch_size):
+            batch_samples = tokenized_samples[start : start + max_batch_size]
+            max_sample_len = max(len(s) for s in batch_samples)
 
-        input_tensor = torch.tensor(padded_inputs, dtype=torch.long, device=self.device)
-        mask_tensor = torch.tensor(attention_masks, dtype=torch.long, device=self.device)
+            # Pad left per micro-batch to cap peak memory and unnecessary padding.
+            padded_inputs: list[list[int]] = []
+            attention_masks: list[list[int]] = []
+            for s in batch_samples:
+                pad_len = max_sample_len - len(s)
+                padded_inputs.append([pad_id] * pad_len + s)
+                attention_masks.append([0] * pad_len + [1] * len(s))
 
-        with torch.no_grad():
-            outputs = self.reranker_model(input_ids=input_tensor, attention_mask=mask_tensor)
-            last_logits = outputs.logits[:, -1, :]
-            pair_logits = torch.stack(
-                [last_logits[:, self.no_id], last_logits[:, self.yes_id]], dim=-1
-            )
-            probs = F.softmax(pair_logits, dim=-1)[:, 1].cpu().tolist()
+            input_tensor = torch.tensor(padded_inputs, dtype=torch.long, device=self.device)
+            mask_tensor = torch.tensor(attention_masks, dtype=torch.long, device=self.device)
+
+            with torch.no_grad():
+                # Only the final position contributes to the relevance score.
+                outputs = self.reranker_model(
+                    input_ids=input_tensor, attention_mask=mask_tensor, logits_to_keep=1
+                )
+                last_logits = outputs.logits[:, -1, :]
+                pair_logits = torch.stack(
+                    [last_logits[:, self.no_id], last_logits[:, self.yes_id]], dim=-1
+                )
+                probs.extend(F.softmax(pair_logits, dim=-1)[:, 1].cpu().tolist())
 
         results = [
             RerankResult(

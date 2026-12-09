@@ -116,12 +116,16 @@ class InferenceClient:
             with attempt:
                 try:
                     response = await client.post(url, json=json_payload, timeout=timeout)
+                    if response.status_code in (408, 504):
+                        raise InferenceTimeoutError(
+                            f"Inference timed out (HTTP {response.status_code})"
+                        )
                     if response.status_code == 503:
                         raise TransientInferenceError(f"Service unavailable (503): {response.text}")
                     if response.status_code >= 400:
                         raise InferenceClientError(f"HTTP {response.status_code}: {response.text}")
                     return response
-                except httpx.ReadTimeout as exc:
+                except httpx.TimeoutException as exc:
                     raise InferenceTimeoutError(
                         f"Inference request timed out after {timeout}s: {url}"
                     ) from exc
@@ -257,9 +261,12 @@ class InferenceClient:
     ) -> T:
         schema = response_model.model_json_schema()
         schema_json = json.dumps(schema, ensure_ascii=False)
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {"name": response_model.__name__, "schema": schema},
+        }
 
         if not enable_thinking:
-            response_format = {"type": "json_object"}
             system_instruction = (
                 f"\nYou MUST output valid JSON complying with the following schema:\n{schema_json}"
             )
@@ -308,7 +315,7 @@ class InferenceClient:
             model=model,
             temperature=0.0,
             enable_thinking=False,
-            response_format={"type": "json_object"},
+            response_format=response_format,
             priority=priority,
         )
         return response_model.model_validate_json(step2_response.content)
@@ -320,6 +327,9 @@ class InferenceClient:
     ) -> list[list[float]]:
         if not texts:
             return []
+
+        if client_batch_size < 1:
+            raise ValueError("client_batch_size must be positive")
 
         all_embeddings: list[list[float]] = []
         url = f"{self.ml_inference_base_url}/v1/embeddings"
@@ -336,6 +346,8 @@ class InferenceClient:
                 raise InferenceClientError(
                     f"Embedding count mismatch: expected {len(chunk)}, got {len(sorted_data)}"
                 )
+            if any(item.index != index for index, item in enumerate(sorted_data)):
+                raise InferenceClientError("Invalid embedding result indices")
             all_embeddings.extend([d.embedding for d in sorted_data])
 
         return all_embeddings
@@ -375,6 +387,9 @@ class InferenceClient:
 
         resp = await self._post_with_retry(url, payload, timeout=self.ml_timeout)
         parsed = RerankResponse.model_validate(resp.json())
+        indices = [item.index for item in parsed.results]
+        if len(set(indices)) != len(indices) or any(i < 0 or i >= len(documents) for i in indices):
+            raise InferenceClientError("Invalid rerank result indices")
         return parsed.results
 
     async def health_check(self) -> dict[str, bool]:

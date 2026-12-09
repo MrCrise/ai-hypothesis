@@ -1,18 +1,40 @@
+import logging
 from uuid import UUID
 
-from common.db.models import DEFAULT_RANKING_WEIGHTS, TopicModel
+from common.db.models import (
+    DEFAULT_RANKING_WEIGHTS,
+    ChunkModel,
+    PaperModel,
+    TopicModel,
+    TopicOverviewModel,
+    TopicPaperModel,
+)
 from common.db.session import get_db_session
 from common.schemas.topic import (
     SearchPlan,
     TaskStage,
+    TopicChunkResponse,
     TopicCreateRequest,
+    TopicOverviewSchema,
     TopicStatusResponse,
 )
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/topics", tags=["topics"])
+
+
+def _parse_search_plan(topic: TopicModel) -> SearchPlan | None:
+    if not topic.search_plan:
+        return None
+    try:
+        return SearchPlan.model_validate(topic.search_plan)
+    except ValidationError:
+        logger.warning("Topic %s has invalid stored search_plan payload", topic.id)
+        return None
 
 
 def _topic_to_response(topic: TopicModel) -> TopicStatusResponse:
@@ -20,6 +42,8 @@ def _topic_to_response(topic: TopicModel) -> TopicStatusResponse:
         topic_id=topic.id,
         query=topic.query,
         stage=TaskStage(topic.stage),
+        search_plan=_parse_search_plan(topic),
+        execution_error=topic.execution_error,
         created_at=topic.created_at,
         year_from=topic.year_from,
         year_to=topic.year_to,
@@ -62,6 +86,29 @@ async def create_topic(
     return _topic_to_response(topic)
 
 
+@router.get("/{topic_id}/chunks/{chunk_id}", response_model=TopicChunkResponse)
+async def get_topic_chunk(
+    topic_id: UUID, chunk_id: UUID, session: AsyncSession = Depends(get_db_session)
+) -> TopicChunkResponse:
+    result = await session.execute(
+        select(
+            ChunkModel.id.label("chunk_id"),
+            ChunkModel.paper_id,
+            PaperModel.title,
+            ChunkModel.section,
+            ChunkModel.page,
+            ChunkModel.content,
+        )
+        .join(PaperModel, PaperModel.id == ChunkModel.paper_id)
+        .join(TopicPaperModel, TopicPaperModel.paper_id == ChunkModel.paper_id)
+        .where(TopicPaperModel.topic_id == topic_id, ChunkModel.id == chunk_id)
+    )
+    chunk = result.mappings().one_or_none()
+    if chunk is None:
+        raise HTTPException(404, "Chunk not found")
+    return TopicChunkResponse.model_validate(chunk)
+
+
 @router.get("", response_model=list[TopicStatusResponse])
 async def list_topics(
     session: AsyncSession = Depends(get_db_session),
@@ -88,11 +135,72 @@ async def update_search_plan(
     plan: SearchPlan,
     session: AsyncSession = Depends(get_db_session),
 ) -> SearchPlan:
-    topic = await session.get(TopicModel, topic_id)
+    topic = await session.get(TopicModel, topic_id, with_for_update=True)
     if not topic:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    if plan.topic_id != topic_id:
+        raise HTTPException(422, "Plan topic_id does not match the requested topic")
+    if plan.approved and not any(q.strip() for s in plan.sub_questions for q in s.search_queries):
+        raise HTTPException(422, "An approved plan requires search queries")
+    if topic.stage not in {TaskStage.PLANNING, TaskStage.AWAITING_PLAN_APPROVAL}:
+        if plan.approved and topic.search_plan == plan.model_dump(mode="json"):
+            return plan
+        raise HTTPException(409, "This plan is no longer editable")
+    topic.lease_owner = None
+    topic.lease_until = None
+    topic.stage = TaskStage.AWAITING_PLAN_APPROVAL.value
     topic.search_plan = plan.model_dump(mode="json")
     if plan.approved:
         topic.stage = TaskStage.SEARCHING.value
     await session.commit()
     return plan
+
+
+@router.post("/{topic_id}/retry", response_model=TopicStatusResponse)
+async def retry_topic(
+    topic_id: UUID, session: AsyncSession = Depends(get_db_session)
+) -> TopicStatusResponse:
+    topic = await session.get(TopicModel, topic_id, with_for_update=True)
+    if topic is None:
+        raise HTTPException(404, "Topic not found")
+    checkpoint = dict(topic.execution_data or {})
+    stage = checkpoint.pop("retry_stage", None)
+    if topic.stage != TaskStage.FAILED or stage not in {
+        TaskStage.PLANNING,
+        TaskStage.SEARCHING,
+        TaskStage.FILTERING,
+        TaskStage.INGESTING,
+        TaskStage.OVERVIEW,
+        TaskStage.HYPOTHESES,
+        TaskStage.NOVELTY_CHECK,
+        TaskStage.RANKING,
+    }:
+        raise HTTPException(409, "Topic has no retryable failure")
+    topic.lease_owner = None
+    topic.lease_until = None
+    topic.stage, topic.execution_data, topic.execution_error = stage, checkpoint, None
+    await session.commit()
+    return _topic_to_response(topic)
+
+
+@router.get("/{topic_id}/overview", response_model=TopicOverviewSchema)
+async def get_topic_overview(
+    topic_id: UUID, session: AsyncSession = Depends(get_db_session)
+) -> TopicOverviewSchema:
+    overview = await session.scalar(
+        select(TopicOverviewModel).where(TopicOverviewModel.topic_id == topic_id)
+    )
+    if overview is None:
+        if await session.get(TopicModel, topic_id) is None:
+            raise HTTPException(404, "Topic not found")
+        raise HTTPException(409, "Overview is not available yet")
+    return TopicOverviewSchema(
+        overview_id=overview.id,
+        topic_id=topic_id,
+        summary=overview.summary,
+        subtopics=overview.subtopics,
+        established_findings=overview.established_findings,
+        contradictions=overview.contradictions,
+        created_at=overview.created_at,
+        updated_at=overview.updated_at,
+    )

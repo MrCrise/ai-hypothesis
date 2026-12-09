@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 from common.config import settings
@@ -89,3 +89,55 @@ class LensConnector(BaseSearchConnector):
                 )
             )
         return papers
+
+
+class PatentReference(NamedTuple):
+    title: str
+    identifier: str
+    abstract: str
+
+
+class LensPatentConnector(BaseSearchConnector):
+    source_name = "lens-patent"
+    base_url = "https://api.lens.org/patent/search"
+
+    async def find_patents(self, query: str) -> list[PatentReference]:
+        if not settings.lens_api_key:
+            return []
+        payload = {
+            "query": {
+                "bool": {"should": [{"match": {"title": query}}, {"match": {"abstract": query}}]}
+            },
+            "size": 50,
+            "include": ["lens_id", "biblio.invention_title", "abstract"],
+        }
+        async with self.get_http_client() as client:
+            response = await self._request(
+                client,
+                "POST",
+                self.base_url,
+                json=payload,
+                headers={"Authorization": f"Bearer {settings.lens_api_key}"},
+            )
+        refs = []
+        for record in response.json().get("data") or []:
+            if not isinstance(record, dict):
+                continue
+            biblio = record.get("biblio") or {}
+            titles = biblio.get("invention_title") or []
+            title = next(
+                (
+                    entry["text"]
+                    for entry in titles
+                    if isinstance(entry, dict) and entry.get("text")
+                ),
+                None,
+            )
+            if title and record.get("lens_id"):
+                abstract_entries = record.get("abstract") or []
+                abstract = next(
+                    (a["text"] for a in abstract_entries if isinstance(a, dict) and a.get("text")),
+                    "",
+                )
+                refs.append(PatentReference(title, record["lens_id"], abstract))
+        return refs

@@ -219,6 +219,7 @@ async def test_pipeline_parses_and_indexes_fresh_document() -> None:
         source="manual_upload",
         access_status="internal",
         s3_key="t/p/report.pdf",
+        parse_status="pending",
         parsed_structure=None,
     )
     parsed = ParsedDocument(
@@ -275,6 +276,7 @@ async def test_pipeline_reuses_parsed_structure_idempotently() -> None:
         source="manual_upload",
         access_status="internal",
         s3_key="t/p/doc.docx",
+        parse_status="pending",
         parsed_structure=parsed.model_dump(mode="json"),
     )
 
@@ -315,6 +317,7 @@ async def test_pipeline_rolls_back_and_sets_failed_on_error() -> None:
         source="manual_upload",
         access_status="internal",
         s3_key="t/p/bad.pdf",
+        parse_status="pending",
     )
 
     mock_session = AsyncMock()
@@ -487,3 +490,16 @@ def test_get_topic_returns_defaults_for_backwards_compatibility(
     assert data["publication_types"] == []
     assert data["found_raw_count"] == 0
     assert data["ranking_weights"] == DEFAULT_RANKING_WEIGHTS
+
+
+@pytest.mark.parametrize("status", ["processing", "done", "failed"])
+async def test_worker_only_claims_pending_papers(status: str) -> None:
+    paper_id = uuid4()
+    session = AsyncMock()
+    session.get.return_value = PaperModel(id=paper_id, parse_status=status)
+    context = AsyncMock()
+    context.__aenter__.return_value = session
+    with patch("api.services.ingestion_pipeline.async_session_factory", return_value=context):
+        await run_ingestion_pipeline(paper_id, "paper.pdf")
+    session.get.assert_awaited_once_with(PaperModel, paper_id, with_for_update=True)
+    session.commit.assert_not_awaited()

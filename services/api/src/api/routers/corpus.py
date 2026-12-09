@@ -107,7 +107,7 @@ async def upload_internal_document(
             detail="File exceeds maximum allowed size of 50 MB.",
         )
 
-    content = await file.read()
+    content = await file.read(MAX_FILE_SIZE + 1)
     if len(content) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -205,6 +205,7 @@ async def reindex_paper(
         select(PaperModel)
         .join(TopicPaperModel, TopicPaperModel.paper_id == PaperModel.id)
         .where(TopicPaperModel.topic_id == topic_id, PaperModel.id == paper_id)
+        .with_for_update(of=PaperModel)
     )
     paper = (await session.execute(stmt)).scalar_one_or_none()
     if not paper:

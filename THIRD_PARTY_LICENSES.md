@@ -112,6 +112,12 @@
 
 ---
 
+### 3.5. Экспорт отчётов
+
+DOCX формируется библиотекой python-docx (MIT), PDF — ReportLab (BSD).
+В PDF встраивается Roboto Regular из [googlefonts/roboto](https://github.com/googlefonts/roboto/tree/main/src/hinted).
+Лицензия шрифта Apache-2.0 поставляется в `services/api/src/api/fonts/LICENSE.txt`.
+
 ## Раздел 4. Автоматизированная проверка лицензий
 
 Для воспроизведения и контроля лицензионной чистоты Python-зависимостей на любом этапе разработки и приёмки используются команды:

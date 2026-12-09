@@ -15,6 +15,14 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(
+            text(
+                "ALTER TABLE topics ADD COLUMN IF NOT EXISTS lease_owner UUID, "
+                "ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ, "
+                "ADD COLUMN IF NOT EXISTS execution_data JSONB, "
+                "ADD COLUMN IF NOT EXISTS execution_error TEXT"
+            )
+        )
         await conn.execute(text("ALTER TABLE topics ADD COLUMN IF NOT EXISTS year_from INTEGER"))
         await conn.execute(text("ALTER TABLE topics ADD COLUMN IF NOT EXISTS year_to INTEGER"))
         await conn.execute(

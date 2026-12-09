@@ -1,0 +1,160 @@
+{
+  "mean": {
+    "before": {
+      "recall_at_1": 0.9375,
+      "recall_at_3": 1.0
+    },
+    "after": {
+      "recall_at_1": 0.9375,
+      "recall_at_3": 1.0
+    }
+  },
+  "questions": [
+    {
+      "id": "q01",
+      "query": "Каким способом выравнивают температуру жидкой стали в ковше?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "ladle-mixing": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "ladle-mixing": 1
+        }
+      }
+    },
+    {
+      "id": "q02",
+      "query": "Почему сильная продувка повышает риск окисления расплава?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "ladle-slag": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "ladle-slag": 1
+        }
+      }
+    },
+    {
+      "id": "q03",
+      "query": "Как пузырьки помогают удалять неметаллические включения из стали?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "inclusion-flotation": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "inclusion-flotation": 1
+        }
+      }
+    },
+    {
+      "id": "q04",
+      "query": "Зачем аргон вводят в погружное сопло при непрерывном литье?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "casting-argon": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "casting-argon": 1
+        }
+      }
+    },
+    {
+      "id": "q05",
+      "query": "What controls lubrication and heat flow between the mould and the steel shell?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "casting-powder": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "casting-powder": 1
+        }
+      }
+    },
+    {
+      "id": "q06",
+      "query": "Which signal can warn about a sticking-related breakout?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "breakout": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "breakout": 1
+        }
+      }
+    },
+    {
+      "id": "q07",
+      "query": "Which transformations and structural changes occur during quenching and subsequent tempering of steel?",
+      "before": {
+        "recall_at_1": 0.5,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "martensite": 2,
+          "tempering": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 0.5,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "martensite": 3,
+          "tempering": 1
+        }
+      }
+    },
+    {
+      "id": "q08",
+      "query": "Как начинается точечная коррозия нержавеющей стали в хлоридной среде?",
+      "before": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "pitt": 1
+        }
+      },
+      "after": {
+        "recall_at_1": 1.0,
+        "recall_at_3": 1.0,
+        "relevant_positions": {
+          "pitt": 1
+        }
+      }
+    }
+  ]
+}

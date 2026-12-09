@@ -1,0 +1,26 @@
+{
+  "fragments": {
+    "ladle-mixing": "При продувке жидкой стали газ подают через пористую пробку в днище ковша. Восходящий пузырьковый факел перемешивает расплав и выравнивает температуру.",
+    "ladle-slag": "При интенсивной продувке в шлаке открывается глаз. Оголённая поверхность стали контактирует с атмосферой, что увеличивает риск вторичного окисления.",
+    "inclusion-flotation": "Неметаллические включения поднимаются с пузырьками и поглощаются шлаком. Эффективность флотации зависит от размеров частиц и пузырьков.",
+    "casting-argon": "В погружное сопло машины непрерывного литья подают аргон для уменьшения зарастания канала отложениями глинозёма.",
+    "casting-powder": "Mould flux lubricates the interface between the solidifying shell and the mould and controls heat transfer during continuous casting.",
+    "breakout": "A breakout occurs when liquid steel escapes through a rupture in the solidified shell. Thermocouple signals can reveal a sticking event before rupture.",
+    "martensite": "Austenite quenched below the martensite start temperature transforms by a diffusionless shear mechanism.",
+    "tempering": "Tempering quenched steel relieves residual stresses and can increase toughness through changes in the martensitic structure and carbide precipitation.",
+    "hot-rolling": "Горячая прокатка в области рекристаллизации может измельчить аустенитное зерно. Температура и деформация влияют на размер зерна.",
+    "pitt": "В хлоридном растворе локальное разрушение пассивной плёнки на нержавеющей стали инициирует питтинговую коррозию.",
+    "passive-film": "Chromium enrichment in the passive oxide film supports the corrosion resistance of stainless steels.",
+    "diffusion": "Углерод диффундирует в стальной детали при цементации. Глубина слоя зависит от температуры и продолжительности выдержки."
+  },
+  "questions": [
+    {"id": "q01", "query": "Каким способом выравнивают температуру жидкой стали в ковше?", "relevant": ["ladle-mixing"]},
+    {"id": "q02", "query": "Почему сильная продувка повышает риск окисления расплава?", "relevant": ["ladle-slag"]},
+    {"id": "q03", "query": "Как пузырьки помогают удалять неметаллические включения из стали?", "relevant": ["inclusion-flotation"]},
+    {"id": "q04", "query": "Зачем аргон вводят в погружное сопло при непрерывном литье?", "relevant": ["casting-argon"]},
+    {"id": "q05", "query": "What controls lubrication and heat flow between the mould and the steel shell?", "relevant": ["casting-powder"]},
+    {"id": "q06", "query": "Which signal can warn about a sticking-related breakout?", "relevant": ["breakout"]},
+    {"id": "q07", "query": "Which transformations and structural changes occur during quenching and subsequent tempering of steel?", "relevant": ["martensite", "tempering"]},
+    {"id": "q08", "query": "Как начинается точечная коррозия нержавеющей стали в хлоридной среде?", "relevant": ["pitt"]}
+  ]
+}

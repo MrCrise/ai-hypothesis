@@ -32,12 +32,19 @@ class OpenAlexConnector(BaseSearchConnector):
         limit: int = 10,
         year_from: int | None = None,
         year_to: int | None = None,
+        languages: list[str] | None = None,
+        publication_types: list[str] | None = None,
     ) -> list[PaperMetadata]:
         params: dict[str, Any] = {
             "search": query,
             "per-page": max(1, min(limit, 100)),
         }
         filters: list[str] = []
+        for field, values in (("language", languages), ("type", publication_types)):
+            if values:
+                if any(not v.replace("-", "").isalnum() for v in values):
+                    raise ValueError(f"Invalid OpenAlex {field} filter")
+                filters.append(f"{field}:{'|'.join(values)}")
         if year_from is not None and year_to is not None:
             filters.append(f"publication_year:{year_from}-{year_to}")
         elif year_from is not None:

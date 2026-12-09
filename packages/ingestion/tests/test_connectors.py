@@ -310,3 +310,65 @@ async def test_download_pdf_validates_magic_bytes() -> None:
     assert (await good.download_pdf("https://arxiv.org/pdf/1")).startswith(b"%PDF-")
     with pytest.raises(ValueError, match="PDF"):
         await bad.download_pdf("https://arxiv.org/pdf/bad")
+
+
+async def test_patent_reference_preserves_identifier_and_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from common.config import settings
+    from ingestion.connectors.lens import LensPatentConnector, PatentReference
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/patent/search"
+        assert request.headers["Authorization"] == "Bearer test"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "lens_id": "patent-id",
+                        "biblio": {"invention_title": [{"text": "Steel"}]},
+                        "abstract": [{"text": "Abstract"}],
+                    }
+                ]
+            },
+        )
+
+    source = LensPatentConnector(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(settings, "lens_api_key", "")
+    assert await source.find_patents("steel") == []
+    monkeypatch.setattr(settings, "lens_api_key", "test")
+    assert await source.find_patents("steel") == [PatentReference("Steel", "patent-id", "Abstract")]
+
+
+async def test_patent_connector_handles_empty_or_null_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from common.config import settings
+    from ingestion.connectors.lens import LensPatentConnector
+
+    monkeypatch.setattr(settings, "lens_api_key", "test")
+    for payload in ({"total": 0}, {"data": None}, {"data": [{"lens_id": "x", "biblio": None}]}):
+        source = LensPatentConnector(
+            transport=httpx.MockTransport(lambda req, p=payload: httpx.Response(200, json=p))
+        )
+        assert await source.find_patents("steel") == []
+
+
+def test_pdf_skip_reason_distinguishes_permanent_and_transient_errors() -> None:
+    from ingestion.connectors.base import pdf_skip_reason
+
+    req = httpx.Request("GET", "https://example.org/paper.pdf")
+    err_403 = httpx.HTTPStatusError("403", request=req, response=httpx.Response(403, request=req))
+    err_404 = httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+    err_503 = httpx.HTTPStatusError("503", request=req, response=httpx.Response(503, request=req))
+
+    assert pdf_skip_reason(err_403) == "PDF access denied (403)"
+    assert pdf_skip_reason(httpx.ProxyError("403 Forbidden")) == "PDF access denied (403)"
+    assert (
+        pdf_skip_reason(httpx.ProxyError("Proxy error: 403 Forbidden")) == "PDF access denied (403)"
+    )
+    assert pdf_skip_reason(err_404) == "PDF unavailable (HTTP 404)"
+    assert pdf_skip_reason(ValueError("not a pdf")) == "Invalid PDF response"
+    assert pdf_skip_reason(err_503) is None
+    assert pdf_skip_reason(httpx.ProxyError("502 Bad Gateway")) is None

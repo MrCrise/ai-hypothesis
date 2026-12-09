@@ -24,7 +24,34 @@ def normalize_doi(raw: str | None) -> str | None:
     return cleaned.lower() or None
 
 
+_NON_RETRYABLE_PDF_STATUSES = frozenset({401, 404, 410, 451})
+
+
+def is_access_denied(exc: BaseException) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == 403
+    # httpx exposes the CONNECT response status only in the ProxyError message.
+    if not isinstance(exc, httpx.ProxyError):
+        return False
+    tokens = str(exc).split()
+    return bool(tokens) and (tokens[0] == "403" or "403 Forbidden" in str(exc))
+
+
+def pdf_skip_reason(exc: BaseException) -> str | None:
+    if is_access_denied(exc):
+        return "PDF access denied (403)"
+    if isinstance(exc, httpx.HTTPStatusError):
+        if exc.response.status_code in _NON_RETRYABLE_PDF_STATUSES:
+            return f"PDF unavailable (HTTP {exc.response.status_code})"
+        return None
+    if isinstance(exc, ValueError):
+        return "Invalid PDF response"
+    return None
+
+
 def _is_retryable(exc: BaseException) -> bool:
+    if is_access_denied(exc):
+        return False
     if isinstance(exc, httpx.TransportError):
         return True
     if isinstance(exc, httpx.HTTPStatusError):

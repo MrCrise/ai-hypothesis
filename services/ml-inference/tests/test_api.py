@@ -115,3 +115,64 @@ async def test_batcher_concurrent_requests() -> None:
         for r in responses:
             assert r.status_code == 200
             assert len(r.json()["data"]) == 1
+
+
+async def test_microbatch_caps_text_count_and_keeps_request_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        calls.append(texts)
+        return [[float(t)] for t in texts]
+
+    monkeypatch.setattr(engine, "compute_embeddings", embed)
+    monkeypatch.setattr(batcher, "max_batch_size", 2)
+    first, second = await asyncio.gather(
+        batcher.enqueue_embed(["1", "2", "3"]), batcher.enqueue_embed(["4", "5"])
+    )
+    assert all(len(call) <= 2 for call in calls)
+    assert first == [[1.0], [2.0], [3.0]]
+    assert second == [[4.0], [5.0]]
+
+
+async def test_rerank_microbatch_caps_documents_and_preserves_indices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from common.inference.schemas import RerankResult
+
+    calls: list[list[str]] = []
+    scores = {"d0": 0.2, "d1": 0.9, "d2": 0.5, "d3": 0.8, "d4": 0.95}
+
+    def fake_rerank(
+        query: str,
+        documents: list[str],
+        instruction: str | None = None,
+        return_documents: bool = False,
+        top_n: int | None = None,
+    ) -> list[RerankResult]:
+        calls.append(documents)
+        return [
+            RerankResult(
+                index=i,
+                relevance_score=scores[doc],
+                document=doc if return_documents else None,
+            )
+            for i, doc in enumerate(documents)
+        ]
+
+    monkeypatch.setattr(engine, "compute_rerank", fake_rerank)
+    monkeypatch.setattr(batcher, "max_batch_size", 2)
+    results = await batcher.enqueue_rerank(
+        query="steel",
+        documents=["d0", "d1", "d2", "d3", "d4"],
+        return_documents=True,
+        top_n=3,
+    )
+    assert all(len(call) <= 2 for call in calls)
+    assert len(calls) == 3
+    assert [(r.index, r.document, r.relevance_score) for r in results] == [
+        (4, "d4", 0.95),
+        (1, "d1", 0.9),
+        (3, "d3", 0.8),
+    ]

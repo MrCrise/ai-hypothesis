@@ -15,6 +15,15 @@ DEFAULT_RANKING_WEIGHTS: dict[str, float] = {
 }
 
 
+class TopicChunkResponse(BaseModel):
+    chunk_id: UUID
+    paper_id: UUID
+    title: str
+    section: str
+    page: int | None
+    content: str
+
+
 class TaskStage(StrEnum):
     PLANNING = "planning"
     AWAITING_PLAN_APPROVAL = "awaiting_plan_approval"
@@ -88,6 +97,8 @@ class TopicGapSchema(BaseModel):
 
 
 class TopicStatusResponse(BaseModel):
+    search_plan: SearchPlan | None = None
+    execution_error: str | None = None
     topic_id: UUID
     query: str
     stage: TaskStage

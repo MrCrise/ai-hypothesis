@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from common.db.session import close_db, init_db
+from common.inference import InferenceClient
 from common.storage.s3 import s3_storage
 from fastapi import FastAPI
 
@@ -12,7 +13,12 @@ from api.routers import chat, corpus, health, hypotheses, reports, topics
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await init_db()
     await s3_storage.ensure_bucket()
-    yield
+    async with InferenceClient() as inference_client:
+        app.state.inference_client = inference_client
+        try:
+            yield
+        finally:
+            app.state.inference_client = None
     await close_db()
 
 

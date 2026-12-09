@@ -18,6 +18,8 @@ class BatchingQueueWorker:
     ) -> None:
         self.engine = engine
         self.max_batch_size = max_batch_size or settings.ml_batch_max_size
+        if self.max_batch_size < 1:
+            raise ValueError("max_batch_size must be positive")
         self.max_wait_ms = max_wait_ms or settings.ml_batch_max_wait_ms
 
         self._embed_queue: (
@@ -87,6 +89,16 @@ class BatchingQueueWorker:
         )
         return await future
 
+    def _compute_embedding_batches(self, texts: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.max_batch_size):
+            group = texts[start : start + self.max_batch_size]
+            result = self.engine.compute_embeddings(group)
+            if len(result) != len(group):
+                raise ValueError("Embedding result count does not match input count")
+            vectors.extend(result)
+        return vectors
+
     async def _process_embed_queue(self) -> None:
         while self._running:
             if self._embed_queue is None:
@@ -122,11 +134,11 @@ class BatchingQueueWorker:
                 if self.engine.cuda_lock is not None:
                     async with self.engine.cuda_lock:
                         all_embeddings = await asyncio.to_thread(
-                            self.engine.compute_embeddings, all_texts
+                            self._compute_embedding_batches, all_texts
                         )
                 else:
                     all_embeddings = await asyncio.to_thread(
-                        self.engine.compute_embeddings, all_texts
+                        self._compute_embedding_batches, all_texts
                     )
 
                 for (_, future), (st, end) in zip(batch, slices, strict=False):
@@ -136,6 +148,33 @@ class BatchingQueueWorker:
                 for _, future in batch:
                     if not future.done():
                         future.set_exception(exc)
+
+    def _compute_rerank_batches(
+        self,
+        query: str,
+        documents: list[str],
+        instruction: str | None,
+        return_documents: bool,
+        top_n: int | None,
+    ) -> list[RerankResult]:
+        if len(documents) <= self.max_batch_size:
+            return self.engine.compute_rerank(
+                query, documents, instruction, return_documents, top_n
+            )
+
+        merged: list[RerankResult] = []
+        for start in range(0, len(documents), self.max_batch_size):
+            group = documents[start : start + self.max_batch_size]
+            group_results = self.engine.compute_rerank(
+                query, group, instruction, return_documents, None
+            )
+            for item in group_results:
+                merged.append(item.model_copy(update={"index": item.index + start}))
+
+        merged.sort(key=lambda x: x.relevance_score, reverse=True)
+        if top_n is not None:
+            merged = merged[:top_n]
+        return merged
 
     async def _process_rerank_queue(self) -> None:
         while self._running:
@@ -151,7 +190,7 @@ class BatchingQueueWorker:
                 if self.engine.cuda_lock is not None:
                     async with self.engine.cuda_lock:
                         results = await asyncio.to_thread(
-                            self.engine.compute_rerank,
+                            self._compute_rerank_batches,
                             query,
                             documents,
                             instruction,
@@ -160,7 +199,7 @@ class BatchingQueueWorker:
                         )
                 else:
                     results = await asyncio.to_thread(
-                        self.engine.compute_rerank,
+                        self._compute_rerank_batches,
                         query,
                         documents,
                         instruction,

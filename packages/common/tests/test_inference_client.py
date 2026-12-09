@@ -2,7 +2,7 @@ import json
 
 import httpx
 import pytest
-from common.inference.client import InferenceClient
+from common.inference.client import InferenceClient, InferenceClientError, InferenceTimeoutError
 from common.inference.schemas import ChatResponse, RerankResult
 from pydantic import BaseModel
 
@@ -100,6 +100,11 @@ async def test_client_chat_structured_two_step() -> None:
         enable_thinking=True,
     )
     assert len(calls) == 2
+    assert "response_format" not in calls[0]
+    assert calls[1]["response_format"]["type"] == "json_schema"
+    assert (
+        calls[1]["response_format"]["json_schema"]["schema"] == DummyHypothesis.model_json_schema()
+    )
     assert isinstance(result, DummyHypothesis)
     assert result.title == "HE-Alloy"
     assert result.confidence == 0.95
@@ -217,3 +222,37 @@ async def test_client_disables_trust_env(monkeypatch: pytest.MonkeyPatch) -> Non
     assert http_client._trust_env is False
     assert not http_client._mounts
     await client.close()
+
+
+@pytest.mark.parametrize("indices", [[-1], [2], [1, 1]])
+async def test_rerank_rejects_invalid_source_indices(indices: list[int]) -> None:
+    response = {"results": [{"index": i, "relevance_score": 0.9} for i in indices]}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=response))
+    client = InferenceClient()
+    async with httpx.AsyncClient(transport=transport) as http:
+        client._client = http
+        with pytest.raises(InferenceClientError, match="rerank result indices"):
+            await client.rerank("steel", ["paper A", "paper B"])
+
+
+async def test_embeddings_reject_duplicate_source_index() -> None:
+    row = {"index": 0, "embedding": [1.0]}
+    response = {"model": "test", "data": [row, row]}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=response))
+    client = InferenceClient()
+    async with httpx.AsyncClient(transport=transport) as http:
+        client._client = http
+        with pytest.raises(InferenceClientError, match="embedding result indices"):
+            await client.embed_documents(["a", "b"])
+        with pytest.raises(ValueError, match="positive"):
+            await client.embed_documents(["a"], client_batch_size=-1)
+
+
+@pytest.mark.parametrize("status", [408, 504])
+async def test_chat_preserves_upstream_timeout(status: int) -> None:
+    async with InferenceClient(llm_base_url="http://mock-llm/v1") as client:
+        client._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(status))
+        )
+        with pytest.raises(InferenceTimeoutError):
+            await client.chat(messages=[{"role": "user", "content": "test"}])

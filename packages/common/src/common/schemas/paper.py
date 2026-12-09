@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class AccessStatus(StrEnum):
+    METADATA_ONLY = "metadata_only"
     FULL_TEXT = "full_text"
     ABSTRACT_ONLY = "abstract_only"
     INTERNAL = "internal"

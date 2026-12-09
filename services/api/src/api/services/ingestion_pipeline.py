@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 from uuid import UUID
 
 from common.db.models import PaperModel
 from common.db.session import async_session_factory
 from common.schemas.parsed import ParsedDocument
 from common.storage.s3 import s3_storage
+from common.text import clean_null_bytes
 from ingestion.indexer import index_parsed_document
 from ingestion.parser import parse_document
 from pydantic import ValidationError
@@ -18,23 +18,17 @@ from pydantic import ValidationError
 logger = logging.getLogger(__name__)
 
 docling_semaphore = asyncio.Semaphore(2)
-
-
-def _clean_null_bytes(data: Any) -> Any:
-    if isinstance(data, str):
-        return data.replace("\x00", "")
-    if isinstance(data, dict):
-        return {_clean_null_bytes(k): _clean_null_bytes(v) for k, v in data.items()}
-    if isinstance(data, list):
-        return [_clean_null_bytes(item) for item in data]
-    return data
+_clean_null_bytes = clean_null_bytes
 
 
 async def run_ingestion_pipeline(paper_id: UUID, filename: str) -> None:
     async with async_session_factory() as session:
-        paper = await session.get(PaperModel, paper_id)
+        paper = await session.get(PaperModel, paper_id, with_for_update=True)
         if not paper:
             logger.warning("Paper %s not found for background ingestion", paper_id)
+            return
+
+        if paper.parse_status != "pending":
             return
 
         paper.parse_status = "processing"

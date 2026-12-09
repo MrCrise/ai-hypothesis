@@ -79,3 +79,57 @@ def test_compute_rerank_fallback() -> None:
     assert len(results) == 2
     assert results[0].relevance_score >= results[1].relevance_score
     assert results[0].document is not None
+
+
+def test_compute_rerank_chunks_forward_passes_by_batch_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from common.config import settings
+
+    batch_sizes: list[int] = []
+
+    class FakeTokenizer:
+        pad_token_id = 0
+        eos_token_id = 0
+
+        def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+            if "<|im_start|>" in text or "<|im_end|>" in text:
+                return [1]
+            return [2] * len(text)
+
+    class FakeModel:
+        def __call__(
+            self,
+            input_ids: torch.Tensor,
+            attention_mask: torch.Tensor,
+            logits_to_keep: int = 1,
+        ) -> SimpleNamespace:
+            assert logits_to_keep == 1
+            batch_sizes.append(int(input_ids.shape[0]))
+            logits = torch.zeros((input_ids.shape[0], 1, 4), dtype=torch.float32)
+            # Score proportionally to body token count without saturating softmax.
+            for idx in range(input_ids.shape[0]):
+                body_len = int((input_ids[idx] == 2).sum().item())
+                logits[idx, 0, 1] = float(body_len) * 0.5
+                logits[idx, 0, 2] = 0.0
+            return SimpleNamespace(logits=logits)
+
+    monkeypatch.setattr(settings, "ml_batch_max_size", 2)
+    engine = MLEngine(device="cpu")
+    engine.models_loaded = True
+    engine.reranker_tokenizer = FakeTokenizer()
+    engine.reranker_model = FakeModel()
+    engine.yes_id = 1
+    engine.no_id = 2
+
+    results = engine.compute_rerank(
+        query="q",
+        documents=["a", "bbbb", "cc", "dddddd", "eee"],
+        return_documents=True,
+        top_n=3,
+    )
+    assert batch_sizes == [2, 2, 1]
+    assert len(results) == 3
+    assert [r.index for r in results] == [3, 1, 4]
