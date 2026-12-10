@@ -1,9 +1,9 @@
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from common.schemas.hypothesis import NonEmptyStr
 
@@ -55,16 +55,52 @@ class TopicCreateRequest(BaseModel):
         return self
 
 
+class SubQuestionAspect(StrEnum):
+    PROCESS_STAGE = "process_stage"
+    MECHANISM = "mechanism"
+    PROPERTIES_DEFECTS = "properties_defects"
+    MATERIALS_CHEMISTRY = "materials_chemistry"
+    MODELING_METHODS = "modeling_methods"
+    GENERAL = "general"
+
+
+class SearchQueryItem(BaseModel):
+    query: NonEmptyStr
+    language: Literal["ru", "en"]
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def _normalize_language(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
+class SteelGradeSource(StrEnum):
+    DICTIONARY = "dictionary"
+    LLM_INFERRED = "llm_inferred"
+
+
+class SteelGradeMapping(BaseModel):
+    gost_grade: NonEmptyStr
+    analogues: list[NonEmptyStr] = Field(min_length=1)
+    source: SteelGradeSource
+    notes: str | None = None
+
+
 class SubQuestionPlan(BaseModel):
-    sub_question: str
-    search_queries: list[str]
-    steel_grade_analogues: list[str] = Field(default_factory=list)
+    sub_question: NonEmptyStr
+    aspect: SubQuestionAspect = SubQuestionAspect.GENERAL
+    search_queries: list[SearchQueryItem] = Field(min_length=1)
 
 
 class SearchPlan(BaseModel):
     topic_id: UUID
-    sub_questions: list[SubQuestionPlan]
+    sub_questions: list[SubQuestionPlan] = Field(default_factory=list)
+    steel_grade_mappings: list[SteelGradeMapping] = Field(default_factory=list)
     approved: bool = False
+    error: str | None = None
+    generated_at: datetime | None = None
 
 
 class TopicOverviewSchema(BaseModel):

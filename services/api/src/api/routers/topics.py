@@ -82,6 +82,19 @@ async def get_topic(
     return _topic_to_response(topic)
 
 
+@router.get("/{topic_id}/plan", response_model=SearchPlan)
+async def get_search_plan(
+    topic_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> SearchPlan:
+    topic = await session.get(TopicModel, topic_id)
+    if not topic:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    if not topic.search_plan:
+        return SearchPlan(topic_id=topic.id, sub_questions=[], approved=False)
+    return SearchPlan.model_validate(topic.search_plan)
+
+
 @router.put("/{topic_id}/plan", response_model=SearchPlan)
 async def update_search_plan(
     topic_id: UUID,
@@ -91,8 +104,33 @@ async def update_search_plan(
     topic = await session.get(TopicModel, topic_id)
     if not topic:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    if plan.topic_id != topic_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Plan topic_id does not match path topic_id",
+        )
+    if plan.approved and len(plan.sub_questions) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Cannot approve an empty search plan",
+        )
     topic.search_plan = plan.model_dump(mode="json")
     if plan.approved:
         topic.stage = TaskStage.SEARCHING.value
     await session.commit()
     return plan
+
+
+@router.post("/{topic_id}/plan/regenerate", response_model=TopicStatusResponse)
+async def regenerate_search_plan(
+    topic_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> TopicStatusResponse:
+    topic = await session.get(TopicModel, topic_id)
+    if not topic:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    topic.search_plan = {}
+    topic.stage = TaskStage.PLANNING.value
+    await session.commit()
+    await session.refresh(topic)
+    return _topic_to_response(topic)

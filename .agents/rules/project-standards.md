@@ -59,8 +59,11 @@
   - Векторизация и индексация чанков (`indexer.py`) выполняются строго через единый `InferenceClient.embed_documents()` (`ml-inference:8081/v1/embeddings`).
 - `services/api`:
   - Бэкенд: FastAPI (`fastapi>=0.115.6`), ASGI-сервер `uvicorn`.
+  - Управление планом поиска (`routers/topics.py`): `GET /api/v1/topics/{topic_id}/plan`, `PUT /api/v1/topics/{topic_id}/plan` (валидация `topic_id`, запрет утверждения пустого плана `422`, переход в `searching` при `approved=True`), `POST /api/v1/topics/{topic_id}/plan/regenerate` (сброс плана и перевод в `planning`).
 - `services/orchestrator`:
   - Оркестрация графов: `langgraph>=0.2.60`, чекпоинты в БД через `langgraph-checkpoint-postgres>=2.0.10`.
+  - Планирование поиска (`orchestrator.planning`): `SearchPlanAgent` (`InferenceClient.chat_structured(..., enable_thinking=True, priority="background")`, 3–7 подвопросов, 2–5 дедуплицированных запросов с фильтрацией по `topic.languages`), гибридный справочник ГОСТ-марок (`gost_grades.py`: локальный реестр `dictionary` с приоритетом над `llm_inferred`), интеграция в `plan_node`.
+  - Фоновый воркер (`worker.py`): две короткие транзакции БД на обработку топика стадии `planning` (сессия БД закрывается до вызова LLM, чтобы не удерживать блокировки), перевод в `awaiting_plan_approval` или `failed` с сохранением диагностического `error`.
 - `services/ml-inference`:
   - FastAPI сервис локального инференса на порту `8081` (`transformers>=4.51.0`, `torch>=2.5.0`).
   - Эмбеддинги: `Qwen3-Embedding-0.6B` (`AutoModel`, `padding_side="left"`, корректный last-token pooling для левого паддинга, обрезка до `1024`, L2-нормализация).
