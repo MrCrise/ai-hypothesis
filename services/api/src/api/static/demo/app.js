@@ -14,11 +14,11 @@ const STAGES = [
 const STAGE_LABELS = {
   planning: "Планирование",
   awaiting_plan_approval: "Ожидает утверждения",
-  searching: "Поиск",
-  filtering: "Отбор",
+  searching: "Поиск источников",
+  filtering: "Отбор корпуса",
   ingesting: "Парсинг и индексация",
-  overview: "Обзор",
-  hypotheses: "Гипотезы",
+  overview: "Аналитический обзор",
+  hypotheses: "Генерация гипотез",
   novelty_check: "Проверка новизны",
   ranking: "Ранжирование",
   completed: "Завершено",
@@ -26,30 +26,44 @@ const STAGE_LABELS = {
 };
 
 const NOVELTY_LABELS = {
-  published: "Опубликовано",
-  partially_studied: "Частично изучено",
-  no_analogues: "Аналогов не найдено",
+  published: { text: "Опубликовано", dot: "muted" },
+  partially_studied: { text: "Частично изучено", dot: "warn" },
+  no_analogues: { text: "Аналогов не найдено", dot: "ok" },
 };
 
 const SCORE_LABELS = {
   novelty: "Новизна",
   verifiability: "Проверяемость",
-  expected_effect: "Ожидаемый эффект",
-  verification_cost: "Доступность проверки",
+  expected_effect: "Эффект",
+  verification_cost: "Доступность",
 };
+
+const ACTIVE_POLL_STAGES = new Set([
+  "planning",
+  "searching",
+  "filtering",
+  "ingesting",
+  "overview",
+  "hypotheses",
+  "novelty_check",
+  "ranking",
+]);
 
 const state = {
   topics: [],
   selectedTopicId: null,
   selectedTopic: null,
   activeCiteBtn: null,
+  activeTab: "chat",
+  pollTimer: null,
+  renderedPlanKey: null,
 };
 
 const $ = (id) => document.getElementById(id);
 
-function clearEl(el) {
-  while (el.firstChild) {
-    el.removeChild(el.firstChild);
+function clearEl(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
   }
 }
 
@@ -60,9 +74,29 @@ function el(tag, className, text) {
   return node;
 }
 
-function setPill(node, text, kind) {
-  node.textContent = text;
-  node.className = `pill pill-${kind}`;
+function setHealthStatus(containerId, label, dotKind, statusText) {
+  const wrap = $(containerId);
+  const dot = wrap.querySelector(".dot");
+  const textEl = wrap.querySelector(".health-text");
+  dot.className = `dot dot-${dotKind}`;
+  textEl.textContent = statusText ? `${label}: ${statusText}` : label;
+}
+
+function setStageIndicator(label, dotKind) {
+  const wrap = $("topic-stage");
+  wrap.querySelector(".dot").className = `dot dot-${dotKind}`;
+  wrap.querySelector(".stage-text").textContent = label;
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  const isChat = tabName === "chat";
+  $("tab-btn-chat").classList.toggle("active", isChat);
+  $("tab-btn-chat").setAttribute("aria-selected", String(isChat));
+  $("tab-btn-results").classList.toggle("active", !isChat);
+  $("tab-btn-results").setAttribute("aria-selected", String(!isChat));
+  $("tab-panel-chat").classList.toggle("hidden", !isChat);
+  $("tab-panel-results").classList.toggle("hidden", isChat);
 }
 
 async function apiJson(url, options = {}) {
@@ -84,7 +118,7 @@ async function refreshHealth() {
   const map = [
     ["health-postgres", "PostgreSQL", "postgres"],
     ["health-pgvector", "pgvector", "pgvector"],
-    ["health-s3", "S3 (SeaweedFS)", "s3"],
+    ["health-s3", "S3", "s3"],
   ];
   try {
     const response = await fetch("/health/ready");
@@ -92,11 +126,11 @@ async function refreshHealth() {
     for (const [id, label, key] of map) {
       const comp = data[key];
       const up = comp && comp.status === "up";
-      setPill($(id), `${label}: ${up ? "UP" : "DOWN"}`, up ? "ok" : "err");
+      setHealthStatus(id, label, up ? "ok" : "err", up ? "UP" : "DOWN");
     }
   } catch {
     for (const [id, label] of map) {
-      setPill($(id), `${label}: недоступно`, "err");
+      setHealthStatus(id, label, "err", "DOWN");
     }
   }
 }
@@ -107,53 +141,129 @@ function renderStepper(stage) {
   const currentIdx = STAGES.indexOf(stage);
   for (let i = 0; i < STAGES.length; i++) {
     const s = STAGES[i];
-    let cls = "step-item";
+    let cls = "rail-seg";
     if (stage === "failed") {
-      cls += " step-item";
+      cls += " rail-seg-failed";
     } else if (stage === "completed" || (currentIdx >= 0 && i < currentIdx)) {
-      cls += " step-done";
+      cls += " rail-seg-done";
     } else if (i === currentIdx) {
-      cls += " step-active";
+      cls += " rail-seg-active";
     }
-    container.appendChild(el("span", cls, STAGE_LABELS[s] || s));
+    const seg = el("div", cls);
+    seg.title = `${i + 1}/10 · ${STAGE_LABELS[s] || s}`;
+    container.appendChild(seg);
   }
-  if (stage === "failed") {
-    container.appendChild(el("span", "step-item step-failed", "Ошибка"));
+}
+
+function stopPolling() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
+function syncPolling(topic) {
+  if (topic && ACTIVE_POLL_STAGES.has(topic.stage)) {
+    if (!state.pollTimer) {
+      state.pollTimer = setInterval(() => {
+        if (state.selectedTopicId) {
+          refreshTopicDetails(state.selectedTopicId, { isPoll: true });
+        }
+      }, 2500);
+    }
+  } else {
+    stopPolling();
+  }
+}
+
+function renderPlanEditor(topic) {
+  const planBox = $("plan-box");
+  const planContainer = $("plan-queries");
+  if (
+    topic.stage === "awaiting_plan_approval"
+    && topic.search_plan
+    && Array.isArray(topic.search_plan.sub_questions)
+  ) {
+    const planKey = `${topic.topic_id}:${JSON.stringify(topic.search_plan.sub_questions)}`;
+    if (state.renderedPlanKey !== planKey) {
+      state.renderedPlanKey = planKey;
+      clearEl(planContainer);
+      topic.search_plan.sub_questions.forEach((sq, idx) => {
+        const row = el("div", "plan-row");
+        row.dataset.planIdx = String(idx);
+
+        const fSub = el("div", "plan-field");
+        const lSub = el("label", "", `Подвопрос ${idx + 1}`);
+        const iSub = el("input", "input");
+        iSub.type = "text";
+        iSub.dataset.role = "sub_question";
+        iSub.value = sq.sub_question || "";
+        fSub.appendChild(lSub);
+        fSub.appendChild(iSub);
+
+        const fQ = el("div", "plan-field");
+        const lQ = el("label", "", "Поисковые запросы (через ; )");
+        const iQ = el("input", "input");
+        iQ.type = "text";
+        iQ.dataset.role = "search_queries";
+        iQ.value = (sq.search_queries || []).join("; ");
+        fQ.appendChild(lQ);
+        fQ.appendChild(iQ);
+
+        const fSteel = el("div", "plan-field");
+        const lSteel = el("label", "", "Аналоги марок сталей");
+        const iSteel = el("input", "input");
+        iSteel.type = "text";
+        iSteel.dataset.role = "steel_grade_analogues";
+        iSteel.placeholder = "напр. S355, A572";
+        iSteel.value = (sq.steel_grade_analogues || []).join(", ");
+        fSteel.appendChild(lSteel);
+        fSteel.appendChild(iSteel);
+
+        row.appendChild(fSub);
+        row.appendChild(fQ);
+        row.appendChild(fSteel);
+        planContainer.appendChild(row);
+      });
+    }
+    planBox.classList.remove("hidden");
+  } else {
+    state.renderedPlanKey = null;
+    clearEl(planContainer);
+    planBox.classList.add("hidden");
   }
 }
 
 function renderTopicMeta(topic) {
+  const prevStage = state.selectedTopic && state.selectedTopic.topic_id === topic.topic_id
+    ? state.selectedTopic.stage
+    : null;
   state.selectedTopic = topic;
-  const stageEl = $("topic-stage");
   const stageLabel = STAGE_LABELS[topic.stage] || topic.stage;
-  const kind = topic.stage === "completed"
+  const dotKind = topic.stage === "completed"
     ? "ok"
     : topic.stage === "failed"
       ? "err"
       : topic.stage === "awaiting_plan_approval"
         ? "warn"
         : "info";
-  setPill(stageEl, `${stageLabel} (${topic.stage})`, kind);
-  $("topic-id-badge").textContent = topic.topic_id;
-  renderStepper(topic.stage);
+  setStageIndicator(stageLabel, dotKind);
 
-  // Plan box
-  const planBox = $("plan-box");
-  const planList = $("plan-queries");
-  clearEl(planList);
-  if (topic.stage === "awaiting_plan_approval" && topic.search_plan && topic.search_plan.sub_questions) {
-    for (const sq of topic.search_plan.sub_questions) {
-      const li = el("li");
-      li.appendChild(el("strong", "", `${sq.sub_question}: `));
-      li.appendChild(document.createTextNode((sq.search_queries || []).join(" · ")));
-      planList.appendChild(li);
+  const uidEl = $("topic-id-badge");
+  uidEl.textContent = topic.topic_id ? topic.topic_id.slice(0, 8) : "";
+  uidEl.title = topic.topic_id || "";
+  renderStepper(topic.stage);
+  renderPlanEditor(topic);
+  syncPolling(topic);
+
+  if (prevStage && prevStage !== topic.stage && topic.stage === "completed") {
+    const opt = $("topic-select").querySelector(`option[value="${topic.topic_id}"]`);
+    if (opt && !opt.textContent.startsWith("✓ ")) {
+      opt.textContent = `✓ ${opt.textContent}`;
     }
-    planBox.classList.remove("hidden");
-  } else {
-    planBox.classList.add("hidden");
   }
 
-  // Error box
+  // Failure box
   const errBox = $("error-box");
   if (topic.stage === "failed") {
     $("error-text").textContent = topic.execution_error || "Причина не указана";
@@ -176,18 +286,21 @@ function renderTopicMeta(topic) {
       btn.removeAttribute("href");
       btn.classList.add("disabled");
       btn.setAttribute("aria-disabled", "true");
-      btn.title = "Экспорт доступен после завершения обработки темы (completed)";
+      btn.title = "Экспорт доступен после завершения обработки темы";
     }
   }
 }
 
-async function refreshTopicDetails(topicId) {
+async function refreshTopicDetails(topicId, { isPoll = false } = {}) {
   if (!topicId) return;
+  let topic;
   try {
-    const topic = await apiJson(`/api/v1/topics/${topicId}`);
+    topic = await apiJson(`/api/v1/topics/${topicId}`);
     renderTopicMeta(topic);
   } catch (err) {
-    setPill($("topic-stage"), `Ошибка: ${err.message}`, "err");
+    if (!isPoll) {
+      setStageIndicator(`Ошибка: ${err.message}`, "err");
+    }
     return;
   }
 
@@ -199,10 +312,17 @@ async function refreshTopicDetails(topicId) {
     $("funnel-relevant").textContent = String(funnel.relevant ?? 0);
     $("funnel-full").textContent = String(funnel.with_full_text ?? 0);
   } catch {
-    $("funnel-found").textContent = "—";
-    $("funnel-dedup").textContent = "—";
-    $("funnel-relevant").textContent = "—";
-    $("funnel-full").textContent = "—";
+    if (!isPoll) {
+      $("funnel-found").textContent = "—";
+      $("funnel-dedup").textContent = "—";
+      $("funnel-relevant").textContent = "—";
+      $("funnel-full").textContent = "—";
+    }
+  }
+
+  // While actively polling early stages, avoid unnecessary 409 noise on overview/hypotheses
+  if (isPoll && !["overview", "hypotheses", "novelty_check", "ranking", "completed"].includes(topic.stage)) {
+    return;
   }
 
   // Overview
@@ -231,7 +351,7 @@ async function refreshTopicDetails(topicId) {
           "muted",
           state.selectedTopic && state.selectedTopic.stage === "completed"
             ? "Подтверждённых гипотез нет (недостаточно проверяемых обоснований в корпусе)."
-            : "Гипотезы появятся после завершения этапов генерации и ранжирования.",
+            : "Гипотезы появятся после завершения генерации и ранжирования.",
         ),
       );
       return;
@@ -246,18 +366,26 @@ async function refreshTopicDetails(topicId) {
 }
 
 function renderHypothesisCard(h, idx) {
-  const card = el("article", "hyp-card");
-  const top = el("div", "hyp-top");
-  const left = el("div", "stage-badges");
-  left.appendChild(el("span", "pill pill-info", `Гипотеза #${idx} · Ранг ${Number(h.rank_score || 0).toFixed(2)}`));
-  left.appendChild(
-    el("span", "pill pill-warn", NOVELTY_LABELS[h.novelty_verdict] || h.novelty_verdict),
-  );
-  left.appendChild(el("span", "pill pill-muted", `Проверяемость: ${h.verifiability_score}/5`));
-  top.appendChild(left);
-  card.appendChild(top);
+  const card = el("article", "hyp-item");
 
-  card.appendChild(el("p", "hyp-statement", h.statement));
+  const head = el("div", "hyp-head");
+  const titleWrap = el("div", "hyp-title-wrap");
+  titleWrap.appendChild(el("span", "hyp-ord", String(idx).padStart(2, "0")));
+  titleWrap.appendChild(el("h3", "hyp-statement", h.statement));
+  head.appendChild(titleWrap);
+
+  const meta = el("div", "hyp-rank-meta");
+  meta.appendChild(el("span", "hyp-score", Number(h.rank_score || 0).toFixed(2)));
+  const noveltyInfo = NOVELTY_LABELS[h.novelty_verdict] || {
+    text: h.novelty_verdict || "—",
+    dot: "muted",
+  };
+  const nov = el("span", "hyp-novelty");
+  nov.appendChild(el("span", `dot dot-${noveltyInfo.dot}`));
+  nov.appendChild(document.createTextNode(noveltyInfo.text));
+  meta.appendChild(nov);
+  head.appendChild(meta);
+  card.appendChild(head);
 
   const grid = el("div", "hyp-grid");
   const fields = [
@@ -265,43 +393,47 @@ function renderHypothesisCard(h, idx) {
     ["Ожидаемый эффект", h.expected_effect],
     [
       "План проверки",
-      `${h.verification_method} (метрика: ${h.verification_plan.measurable_metric}; трудоёмкость: ${h.verification_plan.estimated_effort})`,
+      `${h.verification_method} · метрика: ${h.verification_plan.measurable_metric}; трудоёмкость: ${h.verification_plan.estimated_effort}`,
     ],
     ["Риски и ограничения", h.risks_and_limitations],
   ];
   for (const [label, value] of fields) {
-    const f = el("div", "hyp-field");
-    f.appendChild(el("strong", "", label));
+    const f = el("div");
+    f.appendChild(el("span", "hyp-field-lbl", label));
     f.appendChild(document.createTextNode(value || "—"));
     grid.appendChild(f);
   }
   card.appendChild(grid);
 
   if (h.score_breakdown) {
-    const scoresRow = el("div", "scores-row");
+    const scoresStrip = el("div", "scores-strip");
     for (const [k, v] of Object.entries(h.score_breakdown)) {
-      const box = el("div", "score-bar");
-      box.appendChild(el("span", "", `${SCORE_LABELS[k] || k}: ${Math.round(Number(v) * 100)}%`));
+      const pct = Math.max(0, Math.min(100, Math.round(Number(v) * 100)));
+      const cell = el("div", "score-cell");
+      const top = el("div", "score-top");
+      top.appendChild(el("span", "", SCORE_LABELS[k] || k));
+      top.appendChild(el("strong", "", `${pct}%`));
+      cell.appendChild(top);
       const track = el("div", "score-track");
       const fill = el("div", "score-fill");
-      fill.style.width = `${Math.max(0, Math.min(100, Number(v) * 100))}%`;
+      fill.style.width = `${pct}%`;
       track.appendChild(fill);
-      box.appendChild(track);
-      scoresRow.appendChild(box);
+      cell.appendChild(track);
+      scoresStrip.appendChild(cell);
     }
-    card.appendChild(scoresRow);
+    card.appendChild(scoresStrip);
   }
 
   if (h.supporting_claims && h.supporting_claims.length) {
-    const claims = el("div", "claims-list");
-    claims.appendChild(el("strong", "field-label", "Доказательная база (кликабельные цитаты)"));
+    const claims = el("div", "claims-block");
+    claims.appendChild(el("span", "hyp-field-lbl", "Подтверждающие фрагменты"));
     h.supporting_claims.forEach((sc, cIdx) => {
       const row = el("div", "claim-row");
       const btn = el("button", "cite-btn", `[${cIdx + 1}]`);
       btn.type = "button";
+      btn.title = `${sc.citation.title} (${sc.citation.section_or_page})`;
       btn.addEventListener("click", () => {
         inspectChunk(state.selectedTopicId, sc.citation.chunk_id, sc.citation.quote, btn);
-        $("inspector-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
       row.appendChild(btn);
       row.appendChild(document.createTextNode(` ${sc.claim} — `));
@@ -325,7 +457,8 @@ async function refreshTopics(preferTopicId = null) {
       return;
     }
     for (const t of topics) {
-      const opt = el("option", "", `[${STAGE_LABELS[t.stage] || t.stage}] ${t.query}`);
+      const prefix = t.stage === "completed" ? "✓ " : "";
+      const opt = el("option", "", `${prefix}${t.query}`);
       opt.value = t.topic_id;
       select.appendChild(opt);
     }
@@ -356,8 +489,12 @@ function renderHighlightedContent(content, quote) {
     return box;
   }
   box.appendChild(document.createTextNode(content.slice(0, idx)));
-  box.appendChild(el("mark", "", content.slice(idx, idx + quote.length)));
+  const mark = el("mark", "", content.slice(idx, idx + quote.length));
+  box.appendChild(mark);
   box.appendChild(document.createTextNode(content.slice(idx + quote.length)));
+  requestAnimationFrame(() => {
+    mark.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
   return box;
 }
 
@@ -371,34 +508,39 @@ async function inspectChunk(topicId, chunkId, quote = "", triggerBtn = null) {
   const body = $("inspector-body");
   clearEl(body);
   body.className = "";
-  body.appendChild(el("div", "status-line", "Загрузка фрагмента из базы…"));
+  body.appendChild(el("div", "status-line", "Загрузка фрагмента…"));
 
   try {
     const chunk = await apiJson(`/api/v1/topics/${topicId}/chunks/${encodeURIComponent(chunkId)}`);
     clearEl(body);
     const meta = el("div", "inspector-meta");
     meta.appendChild(el("div", "inspector-title", chunk.title));
-    const tags = el("div", "inspector-tags");
-    tags.appendChild(el("span", "pill pill-info", chunk.page ? `Страница ${chunk.page}` : "Без номера страницы"));
-    tags.appendChild(el("span", "pill pill-muted", `Раздел: ${chunk.section || "Без раздела"}`));
-    tags.appendChild(el("span", "pill pill-muted mono", `chunk: ${chunk.chunk_id}`));
-    meta.appendChild(tags);
+
+    const facts = el("div", "inspector-facts");
+    facts.appendChild(
+      el("span", "inspector-fact-page", chunk.page ? `Стр. ${chunk.page}` : "Без страницы"),
+    );
+    facts.appendChild(el("span", "", chunk.section || "Без раздела"));
+    const idSpan = el("span", "mono", chunk.chunk_id.slice(0, 8));
+    idSpan.title = chunk.chunk_id;
+    facts.appendChild(idSpan);
+
+    meta.appendChild(facts);
     body.appendChild(meta);
     body.appendChild(renderHighlightedContent(chunk.content, quote));
   } catch (err) {
     clearEl(body);
     if (err.status === 404) {
-      const box = el("div", "alert alert-warn");
+      const box = el("div", "notice notice-warn");
       box.appendChild(el("strong", "", "Фрагмент больше недоступен (HTTP 404). "));
       box.appendChild(
         document.createTextNode(
-          "Документ мог быть переиндексирован (старые ссылки на фрагменты заменяются новыми), либо указанный chunk_id не принадлежит выбранной теме.",
+          "Документ мог быть переиндексирован, либо указанный идентификатор не относится к выбранной теме.",
         ),
       );
       body.appendChild(box);
     } else {
-      const box = el("div", "alert alert-danger", `Ошибка загрузки фрагмента: ${err.message}`);
-      body.appendChild(box);
+      body.appendChild(el("div", "notice notice-err", `Ошибка загрузки фрагмента: ${err.message}`));
     }
   }
 }
@@ -406,26 +548,32 @@ async function inspectChunk(topicId, chunkId, quote = "", triggerBtn = null) {
 function renderChatResponse(data) {
   const box = $("chat-result");
   clearEl(box);
-  box.classList.remove("hidden", "chat-result-ok", "chat-result-abstain");
+  box.classList.remove("hidden", "answer-pane-ok", "answer-pane-abstain");
 
   if (!data.has_answer_in_corpus) {
-    box.classList.add("chat-result-abstain");
-    box.appendChild(
-      el("span", "pill pill-warn", "Честный отказ — подтверждённых данных в корпусе нет (ФТ-16)"),
-    );
-    box.appendChild(el("p", "answer-lines", data.answer));
-    box.appendChild(el("div", "muted", "Цитат: 0"));
+    box.classList.add("answer-pane-abstain");
+    const meta = el("div", "answer-meta");
+    meta.appendChild(el("span", "dot dot-warn"));
+    meta.appendChild(document.createTextNode("Нет подтверждённых данных в корпусе"));
+    box.appendChild(meta);
+
+    const lines = el("div", "answer-lines");
+    lines.appendChild(el("div", "", data.answer));
+    box.appendChild(lines);
     return;
   }
 
-  box.classList.add("chat-result-ok");
-  box.appendChild(
-    el("span", "pill pill-ok", `Подтверждено корпусом · Цитат: ${data.citations.length}`),
-  );
+  box.classList.add("answer-pane-ok");
+  const meta = el("div", "answer-meta");
+  meta.appendChild(el("span", "dot dot-ok"));
+  meta.appendChild(document.createTextNode(`Подтверждено корпусом · цитат: ${data.citations.length}`));
+  box.appendChild(meta);
 
   const linesWrap = el("div", "answer-lines");
   const citeRegex = /\[(\d+)\]/g;
-  for (const line of String(data.answer || "").split("\n")) {
+  const normalizedAnswer = String(data.answer || "").replace(/\n+\s*(\[\d+\])/g, " $1");
+  for (const line of normalizedAnswer.split("\n")) {
+    if (!line.trim()) continue;
     const p = el("div");
     let last = 0;
     let match;
@@ -457,18 +605,20 @@ function renderChatResponse(data) {
   box.appendChild(linesWrap);
 
   if (data.citations && data.citations.length) {
-    const strip = el("div", "citations-strip");
+    const strip = el("div", "footnotes");
+    strip.appendChild(el("div", "footnotes-title", "Использованные источники"));
     data.citations.forEach((c, idx) => {
-      const row = el("div", "citation-item");
+      const row = el("div", "footnote-row");
       const btn = el("button", "cite-btn", `[${idx + 1}]`);
       btn.type = "button";
       btn.addEventListener("click", () => {
         inspectChunk(state.selectedTopicId, c.chunk_id, c.quote, btn);
       });
       row.appendChild(btn);
-      row.appendChild(
-        document.createTextNode(`${c.title} · ${c.section_or_page} — «${c.quote}»`),
-      );
+      const bodySpan = el("span");
+      bodySpan.appendChild(document.createTextNode(`${c.title} · ${c.section_or_page} — `));
+      bodySpan.appendChild(el("span", "footnote-quote", `«${c.quote}»`));
+      row.appendChild(bodySpan);
       strip.appendChild(row);
     });
     box.appendChild(strip);
@@ -537,7 +687,7 @@ async function handleUpload(event) {
       method: "POST",
       body: form,
     });
-    statusEl.textContent = `Файл принят (paper_id: ${paper.paper_id}). Ожидание парсинга…`;
+    statusEl.textContent = `Файл принят (${paper.paper_id.slice(0, 8)}). Ожидание парсинга…`;
     for (let i = 0; i < 120; i++) {
       const st = await apiJson(
         `/api/v1/topics/${state.selectedTopicId}/corpus/papers/${paper.paper_id}/status`,
@@ -559,14 +709,44 @@ async function handleUpload(event) {
 async function handleApprovePlan() {
   const topic = state.selectedTopic;
   if (!topic || !topic.search_plan) return;
+  const rows = Array.from($("plan-queries").querySelectorAll(".plan-row"));
+  const subQuestions = rows.length
+    ? rows.map((row) => {
+      const subText = row.querySelector('[data-role="sub_question"]').value.trim();
+      const queries = row
+        .querySelector('[data-role="search_queries"]')
+        .value
+        .split(";")
+        .map((q) => q.trim())
+        .filter(Boolean);
+      const analogues = row
+        .querySelector('[data-role="steel_grade_analogues"]')
+        .value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        sub_question: subText || topic.query,
+        search_queries: queries,
+        steel_grade_analogues: analogues,
+      };
+    }).filter((sq) => sq.search_queries.length > 0)
+    : topic.search_plan.sub_questions;
+
+  if (!subQuestions.length) return;
   $("btn-approve-plan").disabled = true;
   try {
     await apiJson(`/api/v1/topics/${topic.topic_id}/plan`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...topic.search_plan, approved: true }),
+      body: JSON.stringify({
+        topic_id: topic.topic_id,
+        sub_questions: subQuestions,
+        approved: true,
+      }),
     });
-    await refreshTopics(topic.topic_id);
+    state.renderedPlanKey = null;
+    await refreshTopicDetails(topic.topic_id);
   } finally {
     $("btn-approve-plan").disabled = false;
   }
@@ -592,6 +772,10 @@ function wireEvents() {
     refreshTopicDetails(state.selectedTopicId);
   });
 
+  document.querySelectorAll(".tab[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
   $("btn-toggle-new-topic").addEventListener("click", () => {
     $("form-new-topic").classList.toggle("hidden");
     $("form-upload").classList.add("hidden");
@@ -610,9 +794,17 @@ function wireEvents() {
   $("btn-retry-topic").addEventListener("click", handleRetryTopic);
   $("form-chat").addEventListener("submit", handleChatSubmit);
 
-  document.querySelectorAll(".chip[data-question]").forEach((btn) => {
+  $("chat-question").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      $("form-chat").requestSubmit();
+    }
+  });
+
+  document.querySelectorAll(".example-link[data-question]").forEach((btn) => {
     btn.addEventListener("click", () => {
       $("chat-question").value = btn.dataset.question;
+      switchTab("chat");
       $("form-chat").requestSubmit();
     });
   });

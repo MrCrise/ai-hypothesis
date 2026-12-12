@@ -119,6 +119,7 @@ class TopicWorker:
         topic = await self.claim(owner)
         if topic is None:
             return False
+        logger.info("Claimed topic %s (stage=%s)", topic.id, topic.stage)
         work = asyncio.create_task(self.graph.ainvoke({"topic": topic}))
         renew = asyncio.create_task(self.heartbeat(topic.id, owner))
         try:
@@ -127,7 +128,9 @@ class TopicWorker:
                 renew.result()
                 return True
             result = work.result()
-            await self.finish(topic, owner, result["result"])
+            transition: Transition = result["result"]
+            logger.info("Topic %s: %s -> %s", topic.id, topic.stage, transition.stage)
+            await self.finish(topic, owner, transition)
         except Exception as exc:
             logger.exception("Stage %s failed for topic %s", topic.stage, topic.id)
             await self.finish(
@@ -144,6 +147,11 @@ class TopicWorker:
 
 
 async def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    logger.info("Orchestrator worker started, polling PostgreSQL topic queue...")
     async with InferenceClient() as client:
         worker = TopicWorker(
             async_session_factory,

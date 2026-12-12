@@ -3,208 +3,255 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Metallurgy R&amp;D AI Assistant — Демонстрация</title>
+  <title>Metallurgy R&amp;D — Исследовательская консоль</title>
   <link rel="stylesheet" href="/demo/assets/styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">Fe</div>
-        <div>
-          <h1>Metallurgy R&amp;D AI Assistant</h1>
-          <p class="subtitle">Доказательный поиск, верифицируемые цитаты и генерация гипотез</p>
-        </div>
+        <span class="brand-name">METALLURGY R&amp;D</span>
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-sub">Ассистент исследователя</span>
       </div>
-      <div class="health-bar" aria-label="Статус инфраструктуры (/health/ready)">
-        <span class="health-label">/health/ready:</span>
-        <span class="pill pill-muted" id="health-postgres">PostgreSQL: …</span>
-        <span class="pill pill-muted" id="health-pgvector">pgvector: …</span>
-        <span class="pill pill-muted" id="health-s3">S3 (SeaweedFS): …</span>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-health">Обновить</button>
+      <div class="health-bar" aria-label="Статус инфраструктуры (/health/ready)" title="Статус хранилищ (/health/ready)">
+        <span class="health-item" id="health-postgres">
+          <span class="dot dot-muted" aria-hidden="true"></span>
+          <span class="health-text">PostgreSQL</span>
+        </span>
+        <span class="health-item" id="health-pgvector">
+          <span class="dot dot-muted" aria-hidden="true"></span>
+          <span class="health-text">pgvector</span>
+        </span>
+        <span class="health-item" id="health-s3">
+          <span class="dot dot-muted" aria-hidden="true"></span>
+          <span class="health-text">S3</span>
+        </span>
+        <button type="button" class="topbar-btn" id="btn-refresh-health" title="Проверить /health/ready">Обновить</button>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <!-- Topic control bar -->
-    <section class="card topic-panel">
-      <div class="topic-row">
-        <div class="topic-select-wrap">
-          <label for="topic-select" class="field-label">Исследовательская тема</label>
-          <div class="inline-controls">
+  <section class="context-band">
+    <div class="context-inner">
+      <div class="topic-bar">
+        <div class="topic-picker">
+          <label for="topic-select" class="eyebrow">Исследовательская тема</label>
+          <div class="topic-controls">
             <select id="topic-select" class="input select"></select>
-            <button type="button" class="btn btn-secondary" id="btn-refresh-topics">Обновить</button>
-            <button type="button" class="btn btn-secondary" id="btn-toggle-new-topic">+ Новая тема</button>
-            <button type="button" class="btn btn-secondary" id="btn-toggle-upload">Загрузить PDF/DOCX</button>
+            <button type="button" class="btn btn-outline btn-icon" id="btn-refresh-topics" title="Обновить список тем" aria-label="Обновить список тем">↻</button>
+            <button type="button" class="btn btn-outline" id="btn-toggle-new-topic">+ Тема</button>
+            <button type="button" class="btn btn-outline" id="btn-toggle-upload">Загрузить файл</button>
           </div>
         </div>
-        <div class="stage-summary">
-          <span class="field-label">Стадия</span>
-          <div class="stage-badges">
-            <span class="pill pill-info" id="topic-stage">—</span>
-            <span class="mono muted" id="topic-id-badge"></span>
+
+        <div class="funnel-strip" id="funnel-grid" aria-label="Воронка отбора источников">
+          <div class="metric">
+            <span class="metric-val" id="funnel-found">0</span>
+            <span class="metric-lbl">Найдено</span>
+          </div>
+          <div class="metric">
+            <span class="metric-val" id="funnel-dedup">0</span>
+            <span class="metric-lbl">Уникальных</span>
+          </div>
+          <div class="metric">
+            <span class="metric-val" id="funnel-relevant">0</span>
+            <span class="metric-lbl">Релевантных</span>
+          </div>
+          <div class="metric">
+            <span class="metric-val" id="funnel-full">0</span>
+            <span class="metric-lbl">Полный текст</span>
           </div>
         </div>
       </div>
 
-      <!-- Collapsible New Topic form -->
-      <form id="form-new-topic" class="subpanel hidden">
-        <div class="subpanel-row">
+      <div class="pipeline-bar">
+        <div class="pipeline-meta">
+          <span class="stage-indicator" id="topic-stage">
+            <span class="dot dot-muted" aria-hidden="true"></span>
+            <span class="stage-text">—</span>
+          </span>
+          <span class="topic-uid mono" id="topic-id-badge"></span>
+        </div>
+        <div class="progress-rail" id="stage-stepper" aria-label="Стадии выполнения темы"></div>
+      </div>
+
+      <!-- Drawer: New Topic -->
+      <form id="form-new-topic" class="drawer hidden">
+        <div class="drawer-row">
           <input
             type="text"
             id="new-topic-query"
             class="input"
-            placeholder="Например: Влияние режима продувки аргоном на удаление неметаллических включений"
+            placeholder="Тема исследования, например: Влияние продувки аргоном на удаление неметаллических включений"
             required
           >
-          <button type="submit" class="btn btn-primary">Создать тему</button>
-          <button type="button" class="btn btn-ghost" id="btn-cancel-new-topic">Отмена</button>
+          <button type="submit" class="btn btn-primary">Создать</button>
+          <button type="button" class="btn btn-text" id="btn-cancel-new-topic">Отмена</button>
         </div>
       </form>
 
-      <!-- Collapsible Upload PDF/DOCX form -->
-      <form id="form-upload" class="subpanel hidden">
-        <div class="subpanel-row">
+      <!-- Drawer: Upload PDF/DOCX -->
+      <form id="form-upload" class="drawer hidden">
+        <div class="drawer-row">
           <input type="text" id="upload-title" class="input" placeholder="Название документа" required>
           <input type="file" id="upload-file" class="input file-input" accept=".pdf,.docx" required>
           <label class="checkbox-label">
             <input type="checkbox" id="upload-internal">
             Внутренний документ
           </label>
-          <button type="submit" class="btn btn-primary" id="btn-upload-submit">Загрузить и проиндексировать</button>
-          <button type="button" class="btn btn-ghost" id="btn-cancel-upload">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="btn-upload-submit">Загрузить</button>
+          <button type="button" class="btn btn-text" id="btn-cancel-upload">Отмена</button>
         </div>
         <div id="upload-status" class="status-line hidden"></div>
       </form>
 
-      <!-- Stage stepper -->
-      <div class="stepper" id="stage-stepper" aria-label="Стадии выполнения темы"></div>
-
-      <!-- Funnel + Contextual plan/retry actions -->
-      <div class="funnel-row">
-        <div class="funnel-grid" id="funnel-grid">
-          <div class="kpi"><span class="kpi-val" id="funnel-found">0</span><span class="kpi-label">Найдено</span></div>
-          <div class="kpi"><span class="kpi-val" id="funnel-dedup">0</span><span class="kpi-label">После дедупликации</span></div>
-          <div class="kpi"><span class="kpi-val" id="funnel-relevant">0</span><span class="kpi-label">Релевантных</span></div>
-          <div class="kpi"><span class="kpi-val" id="funnel-full">0</span><span class="kpi-label">С полным текстом</span></div>
-        </div>
-        <div class="topic-actions" id="topic-actions"></div>
-      </div>
-
-      <!-- Plan approval box -->
-      <div id="plan-box" class="alert alert-info hidden">
-        <div class="alert-header">
-          <strong>План поиска ожидает утверждения эксперта</strong>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-approve-plan">Утвердить план</button>
-        </div>
-        <ul id="plan-queries" class="plan-list"></ul>
-      </div>
-
-      <!-- Failure box -->
-      <div id="error-box" class="alert alert-danger hidden">
-        <div class="alert-header">
+      <!-- Contextual Plan Approval -->
+      <div id="plan-box" class="notice notice-info hidden">
+        <div class="notice-head">
           <div>
-            <strong>Обработка остановлена с ошибкой:</strong>
+            <strong>План поиска ожидает утверждения</strong>
+            <div class="plan-hint">Модель декомпозировала ваш запрос на подвопросы и поисковые формулировки — вы можете отредактировать их перед запуском поиска.</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-approve-plan">Утвердить и запустить поиск</button>
+        </div>
+        <div id="plan-queries" class="plan-editor"></div>
+      </div>
+
+      <!-- Contextual Failure -->
+      <div id="error-box" class="notice notice-err hidden">
+        <div class="notice-head">
+          <div>
+            <strong>Обработка остановлена:</strong>
             <span id="error-text" class="mono"></span>
           </div>
           <button type="button" class="btn btn-danger btn-sm" id="btn-retry-topic">Повторить этап</button>
         </div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- Hero split grid: Grounded Chat + Citation Inspector -->
-    <section class="split-grid">
-      <div class="card chat-card">
-        <div class="card-header">
-          <div>
-            <h2>Доказательный чат по корпусу</h2>
-            <p class="muted">ФТ-15 / ФТ-16: клик по [1], [2] открывает исходный фрагмент из БД; без доказательств система возвращает честный отказ.</p>
-          </div>
-        </div>
-
-        <div class="presets">
-          <span class="preset-label">Быстрые вопросы:</span>
+  <main class="workbench">
+    <!-- Left Workspace: Tabbed Chat & Overview/Hypotheses -->
+    <section class="panel main-panel">
+      <div class="panel-bar">
+        <div class="tabs" role="tablist" aria-label="Разделы исследования">
           <button
             type="button"
-            class="chip"
-            data-question="Where is gas injected in the steel ladle to induce turbulent flow?"
+            role="tab"
+            id="tab-btn-chat"
+            class="tab active"
+            aria-selected="true"
+            aria-controls="tab-panel-chat"
+            data-tab="chat"
           >
-            По статье: где подаётся газ в ковше?
+            Диалог с корпусом
           </button>
           <button
             type="button"
-            class="chip chip-warn"
-            data-question="What was the exact closing price of copper futures on the London Metal Exchange in December 2026?"
+            role="tab"
+            id="tab-btn-results"
+            class="tab"
+            aria-selected="false"
+            aria-controls="tab-panel-results"
+            data-tab="results"
           >
-            Вне корпуса: проверка честного отказа
+            Обзор и гипотезы
+            <span class="tab-count" id="hypotheses-count">0</span>
           </button>
         </div>
 
-        <form id="form-chat" class="chat-form">
+        <div class="export-group" aria-label="Экспорт отчёта">
+          <span class="export-label">Отчёт:</span>
+          <a id="btn-export-docx" class="btn btn-outline btn-sm disabled" aria-disabled="true">DOCX</a>
+          <a id="btn-export-pdf" class="btn btn-outline btn-sm disabled" aria-disabled="true">PDF</a>
+        </div>
+      </div>
+
+      <!-- Tab 1: Grounded Corpus Chat -->
+      <div id="tab-panel-chat" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-chat">
+        <form id="form-chat" class="composer">
           <textarea
             id="chat-question"
-            class="input textarea"
-            rows="2"
-            placeholder="Введите вопрос по материалам выбранной темы…"
+            class="composer-input"
+            rows="3"
+            placeholder="Задайте вопрос по материалам выбранной темы…"
             required
           ></textarea>
-          <button type="submit" class="btn btn-primary" id="btn-ask">Спросить корпус</button>
-        </form>
-
-        <div id="chat-loading" class="status-line hidden">Поиск по корпусу, реранкинг и проверка цитат…</div>
-        <div id="chat-error" class="alert alert-danger hidden"></div>
-        <div id="chat-result" class="chat-result hidden"></div>
-      </div>
-
-      <aside class="card inspector-card" id="inspector-card">
-        <div class="card-header">
-          <div>
-            <h2>Инспектор фрагмента</h2>
-            <p class="muted">Проверка дословной цитаты через <code class="mono">GET /topics/{id}/chunks/{chunk_id}</code></p>
+          <div class="composer-foot">
+            <div class="examples">
+              <span class="examples-label">Примеры:</span>
+              <button
+                type="button"
+                class="example-link"
+                data-question="Где именно в ковше подаётся газ для перемешивания жидкой стали?"
+              >
+                Где подаётся газ в ковше?
+              </button>
+              <span class="examples-sep" aria-hidden="true">·</span>
+              <button
+                type="button"
+                class="example-link"
+                data-question="Какова температура плавления титанового сплава ВТ6 по данным корпуса?"
+              >
+                Вне корпуса (сплав ВТ6)
+              </button>
+            </div>
+            <div class="composer-actions">
+              <span class="shortcut-hint">Ctrl+Enter</span>
+              <button type="submit" class="btn btn-primary" id="btn-ask">Спросить</button>
+            </div>
           </div>
-        </div>
-        <div id="inspector-body" class="inspector-empty">
-          Нажмите на любую ссылку <span class="cite-sample">[1]</span> в ответе чата или в карточке гипотезы, чтобы увидеть исходный фрагмент статьи, раздел и номер страницы.
-        </div>
-        <form id="form-chunk-lookup" class="lookup-form">
-          <input
-            type="text"
-            id="chunk-lookup-id"
-            class="input input-sm mono"
-            placeholder="Проверить chunk_id вручную (например, устаревший UUID для 404)"
-          >
-          <button type="submit" class="btn btn-ghost btn-sm">Открыть</button>
         </form>
-      </aside>
+
+        <div id="chat-loading" class="loading-row hidden">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Поиск по корпусу, реранкинг и проверка цитат…</span>
+        </div>
+        <div id="chat-error" class="notice notice-err hidden"></div>
+        <div id="chat-result" class="answer-pane hidden"></div>
+      </div>
+
+      <!-- Tab 2: Overview & Ranked Hypotheses -->
+      <div id="tab-panel-results" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-results">
+        <div class="section-block">
+          <div class="eyebrow">Аналитический обзор</div>
+          <div id="overview-content" class="prose muted">Выберите тему для просмотра обзора.</div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <span class="eyebrow">Ранжированные гипотезы</span>
+          </div>
+          <div id="hypotheses-list" class="hyp-list"></div>
+        </div>
+      </div>
     </section>
 
-    <!-- Bottom results section: Overview, Ranked Hypotheses & Export -->
-    <section class="card results-card">
-      <div class="card-header results-header">
+    <!-- Right Workspace: Persistent Source Inspector -->
+    <aside class="panel inspector-panel" id="inspector-card">
+      <div class="inspector-head">
         <div>
-          <h2>Результаты исследования и экспорт отчёта</h2>
-          <p class="muted">Аналитический обзор, ранжированные гипотезы и выгрузка в DOCX / PDF.</p>
-        </div>
-        <div class="export-buttons">
-          <a id="btn-export-docx" class="btn btn-primary disabled" aria-disabled="true">Скачать DOCX</a>
-          <a id="btn-export-pdf" class="btn btn-secondary disabled" aria-disabled="true">Скачать PDF</a>
+          <div class="eyebrow">Инспектор источника</div>
+          <p class="inspector-sub">Дословный фрагмент из проиндексированного корпуса</p>
         </div>
       </div>
 
-      <div class="overview-block">
-        <h3>Аналитический обзор</h3>
-        <div id="overview-content" class="overview-text muted">Выберите тему для просмотра обзора.</div>
+      <div id="inspector-body" class="inspector-empty">
+        Выберите ссылку <span class="cite-sample">[1]</span> в ответе чата или в карточке гипотезы, чтобы сверить исходный текст, раздел и страницу документа.
       </div>
 
-      <div class="hypotheses-block">
-        <div class="hypotheses-header">
-          <h3>Ранжированные гипотезы</h3>
-          <span class="pill pill-muted" id="hypotheses-count">0</span>
-        </div>
-        <div id="hypotheses-list" class="hypotheses-list"></div>
-      </div>
-    </section>
+      <form id="form-chunk-lookup" class="lookup-bar">
+        <input
+          type="text"
+          id="chunk-lookup-id"
+          class="input input-sm mono"
+          placeholder="Открыть фрагмент по UUID…"
+          aria-label="UUID фрагмента"
+        >
+        <button type="submit" class="btn btn-outline btn-sm">Открыть</button>
+      </form>
+    </aside>
   </main>
 
   <script src="/demo/assets/app.js" defer></script>
