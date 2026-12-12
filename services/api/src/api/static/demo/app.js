@@ -38,6 +38,29 @@ const SCORE_LABELS = {
   verification_cost: "Доступность",
 };
 
+const ASPECT_LABELS = {
+  process_stage: "Стадия процесса",
+  mechanism: "Механизм",
+  properties_defects: "Свойства и дефекты",
+  materials_chemistry: "Материалы и химия",
+  modeling_methods: "Моделирование",
+  general: "Общее",
+};
+
+const GRADE_SOURCE_LABELS = {
+  dictionary: "справочник",
+  llm_inferred: "LLM",
+};
+
+function detectQueryLanguage(queryText) {
+  return /[А-Яа-яЁё]/.test(queryText) ? "ru" : "en";
+}
+
+function queryItemText(item) {
+  if (typeof item === "string") return item;
+  return item && typeof item.query === "string" ? item.query : "";
+}
+
 const ACTIVE_POLL_STAGES = new Set([
   "planning",
   "searching",
@@ -178,22 +201,46 @@ function syncPolling(topic) {
 
 function renderPlanEditor(topic) {
   const planBox = $("plan-box");
+  const planGrades = $("plan-grades");
   const planContainer = $("plan-queries");
   if (
     topic.stage === "awaiting_plan_approval"
     && topic.search_plan
     && Array.isArray(topic.search_plan.sub_questions)
   ) {
-    const planKey = `${topic.topic_id}:${JSON.stringify(topic.search_plan.sub_questions)}`;
+    const planKey = `${topic.topic_id}:${JSON.stringify(topic.search_plan)}`;
     if (state.renderedPlanKey !== planKey) {
       state.renderedPlanKey = planKey;
+      clearEl(planGrades);
+      const mappings = Array.isArray(topic.search_plan.steel_grade_mappings)
+        ? topic.search_plan.steel_grade_mappings
+        : [];
+      if (mappings.length) {
+        planGrades.appendChild(el("span", "eyebrow", "Аналоги марок ГОСТ"));
+        for (const m of mappings) {
+          const item = el("span", "plan-grade-item");
+          item.appendChild(el("strong", "", m.gost_grade));
+          item.appendChild(document.createTextNode(` → ${(m.analogues || []).join(", ")}`));
+          const srcLabel = GRADE_SOURCE_LABELS[m.source] || m.source || "";
+          if (srcLabel) {
+            item.appendChild(el("span", "plan-grade-src", `[${srcLabel}]`));
+          }
+          planGrades.appendChild(item);
+        }
+        planGrades.classList.remove("hidden");
+      } else {
+        planGrades.classList.add("hidden");
+      }
+
       clearEl(planContainer);
       topic.search_plan.sub_questions.forEach((sq, idx) => {
         const row = el("div", "plan-row");
         row.dataset.planIdx = String(idx);
+        row.dataset.aspect = sq.aspect || "general";
 
         const fSub = el("div", "plan-field");
-        const lSub = el("label", "", `Подвопрос ${idx + 1}`);
+        const aspectLabel = ASPECT_LABELS[sq.aspect] || ASPECT_LABELS.general;
+        const lSub = el("label", "", `Подвопрос ${idx + 1} · ${aspectLabel}`);
         const iSub = el("input", "input");
         iSub.type = "text";
         iSub.dataset.role = "sub_question";
@@ -202,33 +249,24 @@ function renderPlanEditor(topic) {
         fSub.appendChild(iSub);
 
         const fQ = el("div", "plan-field");
-        const lQ = el("label", "", "Поисковые запросы (через ; )");
+        const lQ = el("label", "", "Поисковые запросы RU/EN (через ; )");
         const iQ = el("input", "input");
         iQ.type = "text";
         iQ.dataset.role = "search_queries";
-        iQ.value = (sq.search_queries || []).join("; ");
+        iQ.value = (sq.search_queries || []).map(queryItemText).filter(Boolean).join("; ");
         fQ.appendChild(lQ);
         fQ.appendChild(iQ);
 
-        const fSteel = el("div", "plan-field");
-        const lSteel = el("label", "", "Аналоги марок сталей");
-        const iSteel = el("input", "input");
-        iSteel.type = "text";
-        iSteel.dataset.role = "steel_grade_analogues";
-        iSteel.placeholder = "напр. S355, A572";
-        iSteel.value = (sq.steel_grade_analogues || []).join(", ");
-        fSteel.appendChild(lSteel);
-        fSteel.appendChild(iSteel);
-
         row.appendChild(fSub);
         row.appendChild(fQ);
-        row.appendChild(fSteel);
         planContainer.appendChild(row);
       });
     }
     planBox.classList.remove("hidden");
   } else {
     state.renderedPlanKey = null;
+    clearEl(planGrades);
+    planGrades.classList.add("hidden");
     clearEl(planContainer);
     planBox.classList.add("hidden");
   }
@@ -718,17 +756,12 @@ async function handleApprovePlan() {
         .value
         .split(";")
         .map((q) => q.trim())
-        .filter(Boolean);
-      const analogues = row
-        .querySelector('[data-role="steel_grade_analogues"]')
-        .value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .map((q) => ({ query: q, language: detectQueryLanguage(q) }));
       return {
         sub_question: subText || topic.query,
+        aspect: row.dataset.aspect || "general",
         search_queries: queries,
-        steel_grade_analogues: analogues,
       };
     }).filter((sq) => sq.search_queries.length > 0)
     : topic.search_plan.sub_questions;
@@ -742,13 +775,28 @@ async function handleApprovePlan() {
       body: JSON.stringify({
         topic_id: topic.topic_id,
         sub_questions: subQuestions,
+        steel_grade_mappings: topic.search_plan.steel_grade_mappings || [],
         approved: true,
+        error: null,
+        generated_at: topic.search_plan.generated_at || null,
       }),
     });
     state.renderedPlanKey = null;
     await refreshTopicDetails(topic.topic_id);
   } finally {
     $("btn-approve-plan").disabled = false;
+  }
+}
+
+async function handleRegeneratePlan() {
+  if (!state.selectedTopicId) return;
+  $("btn-regenerate-plan").disabled = true;
+  try {
+    await apiJson(`/api/v1/topics/${state.selectedTopicId}/plan/regenerate`, { method: "POST" });
+    state.renderedPlanKey = null;
+    await refreshTopicDetails(state.selectedTopicId);
+  } finally {
+    $("btn-regenerate-plan").disabled = false;
   }
 }
 
@@ -791,6 +839,7 @@ function wireEvents() {
   $("form-upload").addEventListener("submit", handleUpload);
 
   $("btn-approve-plan").addEventListener("click", handleApprovePlan);
+  $("btn-regenerate-plan").addEventListener("click", handleRegeneratePlan);
   $("btn-retry-topic").addEventListener("click", handleRetryTopic);
   $("form-chat").addEventListener("submit", handleChatSubmit);
 

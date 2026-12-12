@@ -1,14 +1,17 @@
 import asyncio
 import logging
 import re
+import signal
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+from common.config import settings
 from common.db.models import TopicModel
-from common.db.session import async_session_factory
+from common.db.session import async_session_factory, close_db
 from common.inference import InferenceClient
+from common.schemas.topic import SearchPlan, TaskStage
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -133,11 +136,29 @@ class TopicWorker:
             await self.finish(topic, owner, transition)
         except Exception as exc:
             logger.exception("Stage %s failed for topic %s", topic.stage, topic.id)
+            formatted_error = format_execution_error(topic.stage, exc)
+            persist_failed_plan = None
+            if topic.stage == TaskStage.PLANNING.value:
+
+                async def _save_failed_plan(session: AsyncSession, row: TopicModel) -> None:
+                    row.search_plan = SearchPlan(
+                        topic_id=row.id,
+                        sub_questions=[],
+                        approved=False,
+                        error=formatted_error,
+                    ).model_dump(mode="json")
+
+                persist_failed_plan = _save_failed_plan
+
             await self.finish(
                 topic,
                 owner,
-                Transition("failed", {**(topic.execution_data or {}), "retry_stage": topic.stage}),
-                format_execution_error(topic.stage, exc),
+                Transition(
+                    "failed",
+                    {**(topic.execution_data or {}), "retry_stage": topic.stage},
+                    persist_failed_plan,
+                ),
+                formatted_error,
             )
         finally:
             for task in (work, renew):
@@ -146,24 +167,76 @@ class TopicWorker:
         return True
 
 
+async def _wait_poll_interval(interval: float, stop_event: asyncio.Event | None) -> None:
+    if stop_event is None:
+        await asyncio.sleep(interval)
+        return
+    if stop_event.is_set():
+        return
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=interval)
+    except TimeoutError:
+        pass
+
+
+async def run_worker_loop(
+    worker: TopicWorker,
+    *,
+    poll_interval: float | None = None,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Continuously poll for pending topic stages until stopped or cancelled."""
+    interval = (
+        settings.orchestrator_poll_interval_seconds
+        if poll_interval is None
+        else max(0.0, poll_interval)
+    )
+    while stop_event is None or not stop_event.is_set():
+        try:
+            processed = await worker.run_once()
+        except asyncio.CancelledError:
+            logger.info("Orchestrator worker loop cancelled; shutting down")
+            return
+        except Exception:
+            logger.exception("Topic queue unavailable")
+            processed = False
+
+        if not processed:
+            try:
+                await _wait_poll_interval(interval, stop_event)
+            except asyncio.CancelledError:
+                logger.info("Orchestrator worker loop cancelled during sleep; shutting down")
+                return
+
+
 async def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _request_stop(_signum: int, _frame: object) -> None:
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(stop_event.set)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except (NotImplementedError, RuntimeError):
+            signal.signal(sig, _request_stop)
+
     logger.info("Orchestrator worker started, polling PostgreSQL topic queue...")
     async with InferenceClient() as client:
         worker = TopicWorker(
             async_session_factory,
             build_pipeline_graph(TopicPipeline(async_session_factory, client)),
         )
-        while True:
-            try:
-                if await worker.run_once():
-                    continue
-            except Exception:
-                logger.exception("Topic queue unavailable")
-            await asyncio.sleep(5)
+        try:
+            await run_worker_loop(worker, stop_event=stop_event)
+        finally:
+            await close_db()
 
 
 if __name__ == "__main__":

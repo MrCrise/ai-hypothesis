@@ -111,10 +111,14 @@
         <div class="notice-head">
           <div>
             <strong>План поиска ожидает утверждения</strong>
-            <div class="plan-hint">Модель декомпозировала ваш запрос на подвопросы и поисковые формулировки — вы можете отредактировать их перед запуском поиска.</div>
+            <div class="plan-hint">Модель декомпозировала ваш запрос на подвопросы, языковые формулировки и аналоги ГОСТ-марок — вы можете отредактировать их перед запуском поиска.</div>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-approve-plan">Утвердить и запустить поиск</button>
+          <div class="notice-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-regenerate-plan">Перегенерировать</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-approve-plan">Утвердить и запустить поиск</button>
+          </div>
         </div>
+        <div id="plan-grades" class="plan-grades hidden"></div>
         <div id="plan-queries" class="plan-editor"></div>
       </div>
 

@@ -8,8 +8,8 @@
   - `common/` — модели базы данных SQLAlchemy (`pgvector`), схемы Pydantic, конфигурация (`pydantic-settings`, включая `OFFLINE_MODE`), S3-клиент (SeaweedFS), единый асинхронный клиент инференса `InferenceClient` (LLM, эмбеддинги, реранкер; без дубля `common.llm_client`) и адаптеры LangChain (`QwenChatModel`, `QwenEmbeddings`).
   - `ingestion/` — парсинг PDF/DOCX (клиент `docling-serve`), коннекторы академических источников, дедупликация и индексация фрагментов через единый `InferenceClient`.
 - `services/` — микросервисы системы:
-  - `api/` — FastAPI сервис (эндпоинты `/health`, `/api/v1/topics`, `/corpus`, `/chat`, `/hypotheses`, `/reports`).
-  - `orchestrator/` — фоновый воркер многостадийного пайплайна генерации гипотез на базе LangGraph.
+  - `api/` — FastAPI сервис (эндпоинты `/health`, `/demo`, `/api/v1/topics` включая `GET/PUT /{topic_id}/plan`, `POST /{topic_id}/plan/regenerate`, `POST /{topic_id}/retry`, `GET /{topic_id}/overview`, `GET /{topic_id}/chunks/{chunk_id}`, `/corpus`, `/chat`, `/hypotheses`, `/reports`).
+  - `orchestrator/` — фоновый воркер многостадийного пайплайна генерации гипотез на базе LangGraph: агент планирования поиска `SearchPlanAgent` (`planning/agent.py`, декомпозиция RU/EN тем и генерация запросов через `InferenceClient.chat_structured()`), гибридный справочник ГОСТ-марок (`planning/gost_grades.py` + LLM fallback), 8-стадийный `TopicPipeline` (`graphs/main_pipeline.py`) и конкурентный воркер `TopicWorker` с арендой/heartbeat/graceful shutdown (`worker.py`).
   - `ml-inference/` — FastAPI микросервис локального инференса эмбеддингов (`Qwen3-Embedding-0.6B`) и реранкера (`Qwen3-Reranker-0.6B`) на PyTorch с динамическим микро-батчингом (порт `8081`).
   - `egress-gateway/` — Squid proxy шлюз (GPLv2 — временно остаётся до письменного согласования с заказчиком, см. [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)) с белым списком доменов для доступа к внешним академическим API; не требуется в режиме `OFFLINE_MODE=true`.
 - `migrations/` — миграции схемы базы данных PostgreSQL / `pgvector` (Alembic).

@@ -60,5 +60,13 @@ class Settings(BaseSettings):
     core_api_key: str = ""
     lens_api_key: str = ""
 
+    # Orchestrator & Search Planner
+    orchestrator_poll_interval_seconds: float = 2.0
+    planner_temperature: float = 0.2
+    planner_min_sub_questions: int = 3
+    planner_max_sub_questions: int = 7
+    planner_min_queries_per_subquestion: int = 2
+    planner_max_queries_per_subquestion: int = 5
+
 
 settings = Settings()

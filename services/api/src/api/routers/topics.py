@@ -143,6 +143,19 @@ async def get_topic(
     return _topic_to_response(topic)
 
 
+@router.get("/{topic_id}/plan", response_model=SearchPlan)
+async def get_search_plan(
+    topic_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> SearchPlan:
+    topic = await session.get(TopicModel, topic_id)
+    if not topic:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    if not topic.search_plan:
+        return SearchPlan(topic_id=topic.id, sub_questions=[], approved=False)
+    return SearchPlan.model_validate(topic.search_plan)
+
+
 @router.put("/{topic_id}/plan", response_model=SearchPlan)
 async def update_search_plan(
     topic_id: UUID,
@@ -153,21 +166,60 @@ async def update_search_plan(
     if not topic:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
     if plan.topic_id != topic_id:
-        raise HTTPException(422, "Plan topic_id does not match the requested topic")
-    if plan.approved and not any(q.strip() for s in plan.sub_questions for q in s.search_queries):
-        raise HTTPException(422, "An approved plan requires search queries")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Plan topic_id does not match path topic_id",
+        )
+    if plan.approved and (
+        not plan.sub_questions
+        or not any(item.query.strip() for sub in plan.sub_questions for item in sub.search_queries)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Cannot approve an empty search plan",
+        )
     if topic.stage not in {TaskStage.PLANNING, TaskStage.AWAITING_PLAN_APPROVAL}:
         if plan.approved and topic.search_plan == plan.model_dump(mode="json"):
             return plan
-        raise HTTPException(409, "This plan is no longer editable")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This plan is no longer editable",
+        )
     topic.lease_owner = None
     topic.lease_until = None
-    topic.stage = TaskStage.AWAITING_PLAN_APPROVAL.value
+    topic.stage = (
+        TaskStage.SEARCHING.value if plan.approved else TaskStage.AWAITING_PLAN_APPROVAL.value
+    )
     topic.search_plan = plan.model_dump(mode="json")
-    if plan.approved:
-        topic.stage = TaskStage.SEARCHING.value
     await session.commit()
     return plan
+
+
+@router.post("/{topic_id}/plan/regenerate", response_model=TopicStatusResponse)
+async def regenerate_search_plan(
+    topic_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> TopicStatusResponse:
+    topic = await session.get(TopicModel, topic_id, with_for_update=True)
+    if not topic:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    if topic.stage not in {
+        TaskStage.PLANNING,
+        TaskStage.AWAITING_PLAN_APPROVAL,
+        TaskStage.FAILED,
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot regenerate search plan after execution has progressed",
+        )
+    topic.lease_owner = None
+    topic.lease_until = None
+    topic.execution_error = None
+    topic.search_plan = {}
+    topic.stage = TaskStage.PLANNING.value
+    await session.commit()
+    await session.refresh(topic)
+    return _topic_to_response(topic)
 
 
 @router.post("/{topic_id}/retry", response_model=TopicStatusResponse)

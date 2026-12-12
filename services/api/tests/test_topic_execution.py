@@ -19,13 +19,13 @@ from orchestrator.graphs.main_pipeline import (
     Gap,
     Novelty,
     Overview,
-    PlanDraft,
     Scores,
     Selection,
     TopicPipeline,
     Transition,
     build_pipeline_graph,
 )
+from orchestrator.planning.agent import LLMGeneratedPlan, LLMSearchQueryItem, LLMSubQuestion
 from orchestrator.worker import TopicWorker
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -68,20 +68,33 @@ async def test_worker_recovery_and_report(
     remote.embed_documents.return_value = [[1.0] + [0.0] * 1023]
     remote.rerank.return_value = [RerankResult(index=0, relevance_score=1)]
 
-    def generate(msg: list, model: type) -> object:
-        data = json.loads(msg[-1]["content"])
-        if model is PlanDraft:
-            return PlanDraft.model_validate(
-                {"sub_questions": [{"sub_question": "Сталь", "search_queries": ["steel"]}]}
+    def generate(
+        messages: list[dict[str, str]],
+        response_model: type,
+        **_kwargs: object,
+    ) -> object:
+        if response_model is LLMGeneratedPlan:
+            return LLMGeneratedPlan(
+                sub_questions=[
+                    LLMSubQuestion(
+                        sub_question=f"Сталь подвопрос {idx}",
+                        search_queries=[
+                            LLMSearchQueryItem(query=f"steel query {idx}", language="en"),
+                            LLMSearchQueryItem(query=f"сталь запрос {idx}", language="ru"),
+                        ],
+                    )
+                    for idx in range(1, 4)
+                ]
             )
-        if model is Selection:
+        json.loads(messages[-1]["content"])
+        if response_model is Selection:
             return Selection(relevant_indices=[0, 1])
-        if model is Overview:
+        if response_model is Overview:
             return Overview(
                 summary="Обзор результатов",
                 gaps=[Gap(description="Пробел", evidence_ids=[1])],
             )
-        if model is Drafts:
+        if response_model is Drafts:
             return Drafts.model_validate(
                 {
                     "hypotheses": [
@@ -109,14 +122,14 @@ async def test_worker_recovery_and_report(
                     ]
                 }
             )
-        if model is Novelty:
+        if response_model is Novelty:
             return Novelty.model_validate(
                 {
                     "verdict": "partially_studied",
                     "nearest_works": [{"source_id": 1, "difference_explanation": "Иной режим"}],
                 }
             )
-        assert model is Scores
+        assert response_model is Scores
         return Scores(novelty=0.5, verifiability=0.5, expected_effect=0.5, verification_cost=0.5)
 
     remote.chat_structured.side_effect = generate
@@ -141,6 +154,9 @@ async def test_worker_recovery_and_report(
         remote.chat_structured.side_effect = TimeoutError()
         assert await worker.run_once()
         assert (await api.get(path)).json()["stage"] == "failed"
+        failed_plan_resp = await api.get(path + "/plan")
+        assert failed_plan_resp.status_code == 200
+        assert failed_plan_resp.json()["error"] is not None
         assert (await api.post(path + "/retry")).status_code == 200
         remote.chat_structured.side_effect = generate
         assert await worker.run_once()
@@ -149,7 +165,8 @@ async def test_worker_recovery_and_report(
         assert not await worker.run_once()
         plan = status["search_plan"]
         plan["approved"] = True
-        plan["sub_questions"][0]["search_queries"] = ["approved query"]
+        plan["sub_questions"] = [plan["sub_questions"][0]]
+        plan["sub_questions"][0]["search_queries"] = [{"query": "approved query", "language": "en"}]
         assert (await api.put(path + "/plan", json=plan)).status_code == 200
         for _ in range(12):
             if not await worker.run_once():

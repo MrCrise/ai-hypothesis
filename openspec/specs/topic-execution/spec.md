@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: Выполнение и подтверждение плана
-Воркер MUST получить созданную через API тему (`FOR UPDATE SKIP LOCKED`), вызвать граф, сохранить план и перейти в `awaiting_plan_approval`. Внешний поиск MUST использовать утверждённую пользователем версию плана.
+Воркер MUST получить созданную через API тему (`FOR UPDATE SKIP LOCKED`), вызвать граф с `SearchPlanAgent` и справочником ГОСТ-марок (`gost_grades.py`), сохранить типизированный `SearchPlan` (`SubQuestionAspect`, `SearchQueryItem`, `SteelGradeMapping`) и перейти в `awaiting_plan_approval`. Внешний поиск MUST использовать утверждённую пользователем версию плана; API MUST предоставлять `GET /api/v1/topics/{topic_id}/plan`, `PUT /api/v1/topics/{topic_id}/plan` и `POST /api/v1/topics/{topic_id}/plan/regenerate`.
 
 #### Scenario: План изменён экспертом
 - **WHEN** пользователь утверждает отредактированный план для той же темы

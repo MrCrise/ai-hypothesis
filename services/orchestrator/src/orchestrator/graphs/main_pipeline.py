@@ -31,7 +31,7 @@ from common.schemas.hypothesis import (
     VerificationPlan,
 )
 from common.schemas.paper import AccessStatus, PaperMetadata
-from common.schemas.topic import SearchPlan, SubQuestionPlan
+from common.schemas.topic import SearchPlan
 from common.storage.s3 import s3_storage
 from common.text import clean_null_bytes, split_evidence_units
 from ingestion.connectors.base import pdf_skip_reason
@@ -47,9 +47,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-
-class PlanDraft(BaseModel):
-    sub_questions: list[SubQuestionPlan] = Field(min_length=1)
+from orchestrator.planning.agent import SearchPlanAgent
 
 
 class Selection(BaseModel):
@@ -149,14 +147,20 @@ def queries(topic: TopicModel) -> list[str]:
     if not plan.approved or plan.topic_id != topic.id:
         raise ValueError("An approved plan for this topic is required")
     return list(
-        dict.fromkeys(q.strip() for s in plan.sub_questions for q in s.search_queries if q.strip())
+        dict.fromkeys(
+            item.query.strip()
+            for sub in plan.sub_questions
+            for item in sub.search_queries
+            if item.query.strip()
+        )
     )
 
 
 class TopicPipeline:
     """Multi-stage durable topic pipeline.
 
-    Uses OpenAlexConnector as the primary academic search source because it supports
+    Uses SearchPlanAgent (with deterministic GOST steel grade registry) for planning,
+    OpenAlexConnector as the primary academic search source because it supports
     native TopicModel language and publication_type filtering, alongside LensPatentConnector
     for patent novelty verification.
     """
@@ -168,21 +172,25 @@ class TopicPipeline:
         *,
         source: OpenAlexConnector | None = None,
         patents: LensPatentConnector | None = None,
+        planner: SearchPlanAgent | None = None,
     ) -> None:
         self.sessions = sessions
         self.client = client
         self.source = source or OpenAlexConnector()
         self.patents = patents or LensPatentConnector()
+        self.planner = planner or SearchPlanAgent(client)
 
     async def planning(self, topic: TopicModel) -> Transition:
-        draft = await self.client.chat_structured(
-            messages(
-                "Разбей тему на подвопросы и подготовь поисковые запросы на русском и английском.",
-                topic.query,
+        plan = await self.planner.generate(
+            topic_id=topic.id,
+            query=topic.query,
+            languages=list(topic.languages) if topic.languages is not None else None,
+            year_from=topic.year_from,
+            year_to=topic.year_to,
+            publication_types=(
+                list(topic.publication_types) if topic.publication_types is not None else None
             ),
-            PlanDraft,
         )
-        plan = SearchPlan(topic_id=topic.id, sub_questions=draft.sub_questions)
 
         async def save(session: AsyncSession, row: TopicModel) -> None:
             row.search_plan = plan.model_dump(mode="json")

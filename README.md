@@ -50,8 +50,8 @@ flowchart LR
 │   └── ingestion/           # Парсер PDF/DOCX (клиент docling-serve), академические коннекторы,
 │                            # дедупликация и индексация фрагментов через InferenceClient
 ├── services/
-│   ├── api/                 # FastAPI сервис (/health, /api/v1/topics, /corpus, /chat, /hypotheses, /reports)
-│   ├── orchestrator/        # Фоновый воркер пайплайна генерации гипотез на базе LangGraph
+│   ├── api/                 # FastAPI сервис (/health, /api/v1/topics + /plan & /plan/regenerate, /corpus, /chat, /hypotheses, /reports)
+│   ├── orchestrator/        # Фоновый воркер LangGraph: агент планирования SearchPlanAgent, справочник ГОСТ-марок и поллинг стадии planning
 │   ├── ml-inference/        # Локальный сервис эмбеддингов (Qwen3-Embedding-0.6B) и реранкера (Qwen3-Reranker-0.6B)
 │   └── egress-gateway/      # Squid proxy с белым списком доменов (GPLv2 — на согласовании с заказчиком)
 ├── migrations/              # Миграции PostgreSQL / pgvector (Alembic)
@@ -112,7 +112,8 @@ cp .env.example .env
 Проверьте и при необходимости скорректируйте ключевые параметры:
 
 - **БД и S3:** `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `S3_ENDPOINT_URL`, `S3_BUCKET_NAME`.
-- **Локальная LLM (`llm-server`):** `LLM_BASE_URL=http://llm-server:8080/v1`, `LLM_MODEL_FILE=Qwen3.8-27B-UD-Q4_K_M.gguf`, `LLM_CTX_SIZE=32768`, `LLM_GPU_LAYERS`, `LLM_BG_MAX_CONCURRENCY=3`.
+- **Локальная LLM (`llm-server`):** `LLM_BASE_URL=http://llm-server:8080/v1`, `LLM_MODEL_FILE=Qwen3.8-27B-UD-Q4_K_M.gguf`, `LLM_CTX_SIZE=32768`, `LLM_GPU_LAYERS`, `LLM_BG_MAX_CONCURRENCY=3` (в `docker-compose.dev.yml` каталог GGUF можно переопределить через `LLM_GGUF_DIR`).
+- **Планировщик и воркер (`orchestrator`):** `ORCHESTRATOR_POLL_INTERVAL_SECONDS=2.0`, `PLANNER_TEMPERATURE=0.2`, `PLANNER_MIN_SUB_QUESTIONS=3`, `PLANNER_MAX_SUB_QUESTIONS=7`, `PLANNER_MIN_QUERIES_PER_SUBQUESTION=2`, `PLANNER_MAX_QUERIES_PER_SUBQUESTION=5`.
 - **Эмбеддинги и реранкер (`ml-inference`):** `ML_INFERENCE_BASE_URL=http://ml-inference:8081`, `ML_INFERENCE_DEVICE=cpu` (или `cuda`), `EMBEDDING_MODEL_NAME=Qwen/Qwen3-Embedding-0.6B`, `EMBEDDING_DIM=1024`, `RERANKER_MODEL_NAME=Qwen/Qwen3-Reranker-0.6B`.
 - **Парсер документов (`pdf-parser`):** `PDF_PARSER_URL=http://pdf-parser:5001`, `DOCLING_SERVE_ARTIFACTS_PATH=/models/docling`.
 - **Режим работы контура:** `OFFLINE_MODE=false` (работа с внешними научными API через `egress-gateway`) или `OFFLINE_MODE=true` (полностью автономный режим без выхода в интернет).

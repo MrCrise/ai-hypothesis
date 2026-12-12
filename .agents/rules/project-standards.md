@@ -58,9 +58,12 @@
   - Парсинг документов (PDF, DOCX): HTTP-клиент к `docling-serve` (`pdf-parser:5001` с оффлайн-артефактами).
   - Векторизация и индексация чанков (`indexer.py`) выполняются строго через единый `InferenceClient.embed_documents()` (`ml-inference:8081/v1/embeddings`).
 - `services/api`:
-  - Бэкенд: FastAPI (`fastapi>=0.115.6`), ASGI-сервер `uvicorn`.
+  - Бэкенд: FastAPI (`fastapi>=0.115.6`), ASGI-сервер `uvicorn`, автономный Demo Web UI (`/demo` из `services/api/src/api/static/demo/`).
+  - Управление планом поиска (`routers/topics.py`): `GET /api/v1/topics/{topic_id}/plan`, `PUT /api/v1/topics/{topic_id}/plan` (`with_for_update`, валидация `topic_id`, запрет утверждения пустого плана `422`, `409` после старта поиска, переход в `searching` при `approved=True`), `POST /api/v1/topics/{topic_id}/plan/regenerate` (сброс плана, аренды и ошибки, перевод в `planning`, `409` для активных/завершённых стадий).
 - `services/orchestrator`:
   - Оркестрация графов: `langgraph>=0.2.60`, чекпоинты в БД через `langgraph-checkpoint-postgres>=2.0.10`.
+  - Планирование поиска (`orchestrator.planning`): `SearchPlanAgent` (`InferenceClient.chat_structured(..., enable_thinking=settings.llm_enable_thinking, priority="background")`, 3–7 подвопросов, 2–5 дедуплицированных запросов с фильтрацией по `topic.languages`), гибридный справочник ГОСТ-марок (`gost_grades.py`: локальный реестр `dictionary` с приоритетом над `llm_inferred`), интеграция в `TopicPipeline.planning()`.
+  - Фоновый воркер (`worker.py`): конкурентный цикл `TopicWorker` по всем 8 стадиям (`FOR UPDATE SKIP LOCKED`, `lease_owner`/`lease_until`, `heartbeat`, `fenced writes`, graceful shutdown по `SIGINT`/`SIGTERM` с `close_db()`).
 - `services/ml-inference`:
   - FastAPI сервис локального инференса на порту `8081` (`transformers>=4.51.0`, `torch>=2.5.0`).
   - Эмбеддинги: `Qwen3-Embedding-0.6B` (`AutoModel`, `padding_side="left"`, корректный last-token pooling для левого паддинга, обрезка до `1024`, L2-нормализация).
