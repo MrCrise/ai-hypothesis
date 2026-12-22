@@ -3,141 +3,242 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
   <title>Metallurgy R&amp;D — Исследовательская консоль</title>
   <link rel="stylesheet" href="/demo/assets/styles.css">
 </head>
 <body>
+  <a href="#workspace-main" class="skip-link visually-hidden">Перейти к рабочей области</a>
+
+  <!-- Reusable inline SVG symbol sprite (16px, stroke 1.5, offline-safe) -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-mark" viewBox="0 0 24 24">
+      <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z" />
+      <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9" />
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M21 12a9 9 0 0 1-15.36 6.36L3 16" />
+      <path d="M3 20v-4h4" />
+      <path d="M3 12a9 9 0 0 1 15.36-6.36L21 8" />
+      <path d="M21 4v4h-4" />
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14" />
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24">
+      <path d="M12 16V4M7 9l5-5 5 5" />
+      <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24">
+      <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </symbol>
+    <symbol id="i-plan" viewBox="0 0 24 24">
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <path d="M4 6h.01M4 12h.01M4 18h.01" />
+    </symbol>
+    <symbol id="i-results" viewBox="0 0 24 24">
+      <path d="M10 3v6.2L4.8 18.4A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.6L14 9.2V3" />
+      <path d="M8.5 3h7M7 15h10" />
+    </symbol>
+    <symbol id="i-file" viewBox="0 0 24 24">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6M9 15h6M9 11h3" />
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24">
+      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m5 12 5 5L20 7" />
+    </symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24">
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+      <path d="M12 9v4M12 17h.01" />
+    </symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24">
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24">
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </symbol>
+  </svg>
+
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-name">METALLURGY R&amp;D</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><use href="#i-mark" /></svg>
+        </span>
+        <span class="brand-name">Metallurgy R&amp;D</span>
         <span class="brand-sep" aria-hidden="true"></span>
-        <span class="brand-sub">Ассистент исследователя</span>
+        <span class="brand-sub">Исследовательская консоль</span>
       </div>
-      <div class="health-bar" aria-label="Статус инфраструктуры (/health/ready)" title="Статус хранилищ (/health/ready)">
-        <span class="health-item" id="health-postgres">
-          <span class="dot dot-muted" aria-hidden="true"></span>
-          <span class="health-text">PostgreSQL</span>
-        </span>
-        <span class="health-item" id="health-pgvector">
-          <span class="dot dot-muted" aria-hidden="true"></span>
-          <span class="health-text">pgvector</span>
-        </span>
-        <span class="health-item" id="health-s3">
-          <span class="dot dot-muted" aria-hidden="true"></span>
-          <span class="health-text">S3</span>
-        </span>
-        <button type="button" class="topbar-btn" id="btn-refresh-health" title="Проверить /health/ready">Обновить</button>
+
+      <div class="topbar-controls">
+        <div
+          class="health-bar"
+          role="group"
+          aria-label="Статус инфраструктуры (/health/ready)"
+          data-endpoint="/health/ready"
+        >
+          <span class="health-item" id="health-postgres" data-state="unknown">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="health-text">PostgreSQL</span>
+          </span>
+          <span class="health-item" id="health-pgvector" data-state="unknown">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="health-text">pgvector</span>
+          </span>
+          <span class="health-item" id="health-s3" data-state="unknown">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="health-text">S3</span>
+          </span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            id="btn-refresh-health"
+            aria-label="Проверить статус хранилищ (/health/ready)"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
+            <span>Проверить</span>
+          </button>
+        </div>
+
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-theme-toggle">
+          <span class="theme-opt theme-opt-to-dark">
+            <svg class="icon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <span class="visually-hidden">Переключить на тёмную тему</span>
+          </span>
+          <span class="theme-opt theme-opt-to-light">
+            <svg class="icon" aria-hidden="true"><use href="#i-sun" /></svg>
+            <span class="visually-hidden">Переключить на светлую тему</span>
+          </span>
+        </button>
       </div>
     </div>
   </header>
 
-  <section class="context-band">
+  <section class="context-band" aria-label="Активная тема и телеметрия">
     <div class="context-inner">
-      <div class="topic-bar">
-        <div class="topic-picker">
-          <label for="topic-select" class="eyebrow">Исследовательская тема</label>
+      <div class="topic-header">
+        <div class="topic-identity">
+          <div class="topic-kicker-row">
+            <label for="topic-select" class="section-label">Исследовательская тема</label>
+            <span class="topic-uid mono" id="topic-id-badge"></span>
+          </div>
+          <h1 id="active-topic-heading" class="topic-title">Выберите исследовательскую тему</h1>
           <div class="topic-controls">
-            <select id="topic-select" class="input select"></select>
-            <button type="button" class="btn btn-outline btn-icon" id="btn-refresh-topics" title="Обновить список тем" aria-label="Обновить список тем">↻</button>
-            <button type="button" class="btn btn-outline" id="btn-toggle-new-topic">+ Тема</button>
-            <button type="button" class="btn btn-outline" id="btn-toggle-upload">Загрузить файл</button>
+            <select id="topic-select" class="input select" aria-label="Выбор исследовательской темы"></select>
+            <button
+              type="button"
+              class="btn btn-outline btn-icon"
+              id="btn-refresh-topics"
+              aria-label="Обновить список тем"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-open-new-topic">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+              <span>Новая тема</span>
+            </button>
+            <button type="button" class="btn btn-outline" id="btn-open-upload">
+              <svg class="icon" aria-hidden="true"><use href="#i-upload" /></svg>
+              <span>Загрузить PDF/DOCX</span>
+            </button>
           </div>
         </div>
 
-        <div class="funnel-strip" id="funnel-grid" aria-label="Воронка отбора источников">
-          <div class="metric">
-            <span class="metric-val" id="funnel-found">0</span>
-            <span class="metric-lbl">Найдено</span>
+        <!-- Moment 1: Proportional Corpus Funnel -->
+        <dl class="funnel-strip" id="funnel-grid" aria-label="Воронка отбора источников">
+          <div class="metric" data-metric="found">
+            <dt class="metric-lbl">Найдено</dt>
+            <dd class="metric-val" id="funnel-found">0</dd>
+            <div class="metric-bar" aria-hidden="true"><span class="metric-bar-fill" id="funnel-bar-found"></span></div>
           </div>
-          <div class="metric">
-            <span class="metric-val" id="funnel-dedup">0</span>
-            <span class="metric-lbl">Уникальных</span>
+          <div class="metric" data-metric="dedup">
+            <dt class="metric-lbl">Уникальных</dt>
+            <dd class="metric-val" id="funnel-dedup">0</dd>
+            <div class="metric-bar" aria-hidden="true"><span class="metric-bar-fill" id="funnel-bar-dedup"></span></div>
           </div>
-          <div class="metric">
-            <span class="metric-val" id="funnel-relevant">0</span>
-            <span class="metric-lbl">Релевантных</span>
+          <div class="metric" data-metric="relevant">
+            <dt class="metric-lbl">Релевантных</dt>
+            <dd class="metric-val" id="funnel-relevant">0</dd>
+            <div class="metric-bar" aria-hidden="true"><span class="metric-bar-fill" id="funnel-bar-relevant"></span></div>
           </div>
-          <div class="metric">
-            <span class="metric-val" id="funnel-full">0</span>
-            <span class="metric-lbl">Полный текст</span>
+          <div class="metric" data-metric="full">
+            <dt class="metric-lbl">Полный текст</dt>
+            <dd class="metric-val" id="funnel-full">0</dd>
+            <div class="metric-bar" aria-hidden="true"><span class="metric-bar-fill metric-bar-accent" id="funnel-bar-full"></span></div>
           </div>
-        </div>
+        </dl>
       </div>
 
+      <!-- Moment 1b: 10-Stage R&D Pipeline Telemetry -->
       <div class="pipeline-bar">
-        <div class="pipeline-meta">
-          <span class="stage-indicator" id="topic-stage">
-            <span class="dot dot-muted" aria-hidden="true"></span>
+        <div class="pipeline-meta" aria-live="polite">
+          <span class="stage-indicator" id="topic-stage" data-state="muted">
+            <span class="status-dot" aria-hidden="true"></span>
             <span class="stage-text">—</span>
           </span>
-          <span class="topic-uid mono" id="topic-id-badge"></span>
+          <span class="stage-step-count mono" id="stage-step-count"></span>
         </div>
-        <div class="progress-rail" id="stage-stepper" aria-label="Стадии выполнения темы"></div>
+        <ol class="progress-rail" id="stage-stepper" aria-label="Этапы выполнения исследования"></ol>
       </div>
 
-      <!-- Drawer: New Topic -->
-      <form id="form-new-topic" class="drawer hidden">
-        <div class="drawer-row">
-          <input
-            type="text"
-            id="new-topic-query"
-            class="input"
-            placeholder="Тема исследования, например: Влияние продувки аргоном на удаление неметаллических включений"
-            required
-          >
-          <button type="submit" class="btn btn-primary">Создать</button>
-          <button type="button" class="btn btn-text" id="btn-cancel-new-topic">Отмена</button>
-        </div>
-      </form>
-
-      <!-- Drawer: Upload PDF/DOCX -->
-      <form id="form-upload" class="drawer hidden">
-        <div class="drawer-row">
-          <input type="text" id="upload-title" class="input" placeholder="Название документа" required>
-          <input type="file" id="upload-file" class="input file-input" accept=".pdf,.docx" required>
-          <label class="checkbox-label">
-            <input type="checkbox" id="upload-internal">
-            Внутренний документ
-          </label>
-          <button type="submit" class="btn btn-primary" id="btn-upload-submit">Загрузить</button>
-          <button type="button" class="btn btn-text" id="btn-cancel-upload">Отмена</button>
-        </div>
-        <div id="upload-status" class="status-line hidden"></div>
-      </form>
-
-      <!-- Contextual Plan Approval -->
-      <div id="plan-box" class="notice notice-info hidden">
-        <div class="notice-head">
+      <!-- Compact contextual callout when plan awaits approval -->
+      <div id="plan-banner" class="notice notice-accent hidden" role="status" aria-live="polite">
+        <div class="notice-body">
+          <svg class="icon notice-icon" aria-hidden="true"><use href="#i-plan" /></svg>
           <div>
-            <strong>План поиска ожидает утверждения</strong>
-            <div class="plan-hint">Модель декомпозировала ваш запрос на подвопросы, языковые формулировки и аналоги ГОСТ-марок — вы можете отредактировать их перед запуском поиска.</div>
-          </div>
-          <div class="notice-actions">
-            <button type="button" class="btn btn-outline btn-sm" id="btn-regenerate-plan">Перегенерировать</button>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-approve-plan">Утвердить и запустить поиск</button>
+            <strong>План поиска готов к проверке</strong>
+            <span class="notice-sub">Декомпозиция подвопросов, RU/EN-запросы и аналоги ГОСТ-марок ожидают утверждения</span>
           </div>
         </div>
-        <div id="plan-grades" class="plan-grades hidden"></div>
-        <div id="plan-queries" class="plan-editor"></div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-jump-plan">
+          <span>Открыть план</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-arrow-right" /></svg>
+        </button>
       </div>
 
-      <!-- Contextual Failure -->
-      <div id="error-box" class="notice notice-err hidden">
-        <div class="notice-head">
+      <!-- Contextual failure callout -->
+      <div id="error-box" class="notice notice-err hidden" role="alert">
+        <div class="notice-body">
+          <svg class="icon notice-icon" aria-hidden="true"><use href="#i-alert" /></svg>
           <div>
-            <strong>Обработка остановлена:</strong>
-            <span id="error-text" class="mono"></span>
+            <strong>Обработка остановлена</strong>
+            <span id="error-text" class="notice-sub mono"></span>
           </div>
-          <button type="button" class="btn btn-danger btn-sm" id="btn-retry-topic">Повторить этап</button>
         </div>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-retry-topic">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
+          <span>Повторить этап</span>
+        </button>
       </div>
     </div>
   </section>
 
-  <main class="workbench">
-    <!-- Left Workspace: Tabbed Chat & Overview/Hypotheses -->
-    <section class="panel main-panel">
+  <main id="workspace-main" class="workbench" tabindex="-1">
+    <!-- Left Workspace: Tabbed Chat, Search Plan, Overview & Hypotheses -->
+    <section class="panel main-panel" aria-label="Рабочая область исследования">
       <div class="panel-bar">
         <div class="tabs" role="tablist" aria-label="Разделы исследования">
           <button
@@ -148,8 +249,24 @@
             aria-selected="true"
             aria-controls="tab-panel-chat"
             data-tab="chat"
+            tabindex="0"
           >
-            Диалог с корпусом
+            <svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg>
+            <span>Диалог с корпусом</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-btn-plan"
+            class="tab"
+            aria-selected="false"
+            aria-controls="tab-panel-plan"
+            data-tab="plan"
+            tabindex="-1"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-plan" /></svg>
+            <span>План поиска</span>
+            <span class="tab-badge hidden" id="plan-badge">Проверка</span>
           </button>
           <button
             type="button"
@@ -159,104 +276,229 @@
             aria-selected="false"
             aria-controls="tab-panel-results"
             data-tab="results"
+            tabindex="-1"
           >
-            Обзор и гипотезы
-            <span class="tab-count" id="hypotheses-count">0</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-results" /></svg>
+            <span>Обзор и гипотезы</span>
+            <span class="tab-count mono" id="hypotheses-count">0</span>
           </button>
         </div>
 
-        <div class="export-group" aria-label="Экспорт отчёта">
-          <span class="export-label">Отчёт:</span>
-          <a id="btn-export-docx" class="btn btn-outline btn-sm disabled" aria-disabled="true">DOCX</a>
-          <a id="btn-export-pdf" class="btn btn-outline btn-sm disabled" aria-disabled="true">PDF</a>
+        <div class="export-group" role="group" aria-label="Экспорт отчёта">
+          <span class="export-label">Отчёт</span>
+          <a id="btn-export-docx" class="btn btn-outline btn-sm disabled" aria-disabled="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>
+            <span>DOCX</span>
+          </a>
+          <a id="btn-export-pdf" class="btn btn-outline btn-sm disabled" aria-disabled="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg>
+            <span>PDF</span>
+          </a>
         </div>
       </div>
 
       <!-- Tab 1: Grounded Corpus Chat -->
       <div id="tab-panel-chat" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-chat">
         <form id="form-chat" class="composer">
+          <label for="chat-question" class="visually-hidden">Вопрос по материалам выбранной темы</label>
           <textarea
             id="chat-question"
             class="composer-input"
             rows="3"
-            placeholder="Задайте вопрос по материалам выбранной темы…"
+            placeholder="Задайте вопрос по корпусу выбранной темы"
             required
           ></textarea>
           <div class="composer-foot">
             <div class="examples">
-              <span class="examples-label">Примеры:</span>
+              <span class="examples-label">Примеры</span>
               <button
                 type="button"
                 class="example-link"
                 data-question="Где именно в ковше подаётся газ для перемешивания жидкой стали?"
               >
-                Где подаётся газ в ковше?
+                Подача газа в ковше
               </button>
-              <span class="examples-sep" aria-hidden="true">·</span>
               <button
                 type="button"
                 class="example-link"
                 data-question="Какова температура плавления титанового сплава ВТ6 по данным корпуса?"
               >
-                Вне корпуса (сплав ВТ6)
+                Проверка отказа (сплав ВТ6)
               </button>
             </div>
             <div class="composer-actions">
-              <span class="shortcut-hint">Ctrl+Enter</span>
+              <span class="shortcut-group" aria-hidden="true">
+                <kbd class="kbd">Ctrl</kbd>
+                <kbd class="kbd">Enter</kbd>
+              </span>
               <button type="submit" class="btn btn-primary" id="btn-ask">Спросить</button>
             </div>
           </div>
         </form>
 
-        <div id="chat-loading" class="loading-row hidden">
+        <div id="chat-loading" class="loading-row hidden" role="status" aria-live="polite">
           <span class="spinner" aria-hidden="true"></span>
-          <span>Поиск по корпусу, реранкинг и проверка цитат…</span>
+          <span>Поиск по корпусу, реранкинг и сверка цитат…</span>
         </div>
-        <div id="chat-error" class="notice notice-err hidden"></div>
-        <div id="chat-result" class="answer-pane hidden"></div>
+        <div id="chat-error" class="notice notice-err hidden" role="alert"></div>
+        <div id="chat-result" class="answer-pane hidden" aria-live="polite"></div>
       </div>
 
-      <!-- Tab 2: Overview & Ranked Hypotheses -->
+      <!-- Tab 2: Search Plan & GOST Equivalents -->
+      <div id="tab-panel-plan" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-plan">
+        <div id="plan-empty" class="empty-card">
+          <p class="empty-title">План поиска ещё не сформирован</p>
+          <p class="empty-sub">После создания темы агент декомпозирует запрос на подвопросы, RU/EN-формулировки и аналоги марок ГОСТ</p>
+        </div>
+
+        <div id="plan-workspace" class="plan-workspace hidden">
+          <div class="plan-head">
+            <div>
+              <h2 class="panel-heading" id="plan-heading">План поиска</h2>
+              <p class="panel-sub" id="plan-hint">Проверьте подвопросы и поисковые запросы перед запуском сбора литературы</p>
+            </div>
+            <div class="plan-actions" id="plan-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-regenerate-plan">
+                <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
+                <span>Перегенерировать</span>
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-approve-plan">
+                <svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>
+                <span>Утвердить и запустить поиск</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="plan-grades" class="plan-grades hidden" aria-label="Аналоги марок ГОСТ"></div>
+          <div id="plan-queries" class="plan-editor"></div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Analytical Overview & Ranked Hypotheses -->
       <div id="tab-panel-results" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-results">
         <div class="section-block">
-          <div class="eyebrow">Аналитический обзор</div>
-          <div id="overview-content" class="prose muted">Выберите тему для просмотра обзора.</div>
+          <h2 class="section-label">Аналитический обзор</h2>
+          <div id="overview-content" class="prose muted">Выберите тему для просмотра обзора</div>
         </div>
 
         <div class="section-block">
           <div class="section-head">
-            <span class="eyebrow">Ранжированные гипотезы</span>
+            <h2 class="section-label">Ранжированные гипотезы</h2>
           </div>
           <div id="hypotheses-list" class="hyp-list"></div>
         </div>
       </div>
     </section>
 
-    <!-- Right Workspace: Persistent Source Inspector -->
-    <aside class="panel inspector-panel" id="inspector-card">
+    <!-- Right Workspace: Persistent Source Verification Inspector -->
+    <aside class="panel inspector-panel" id="inspector-card" aria-labelledby="inspector-heading">
       <div class="inspector-head">
-        <div>
-          <div class="eyebrow">Инспектор источника</div>
-          <p class="inspector-sub">Дословный фрагмент из проиндексированного корпуса</p>
-        </div>
+        <h2 id="inspector-heading" class="panel-heading">Инспектор источника</h2>
+        <p class="panel-sub">Дословный фрагмент из проиндексированного корпуса</p>
       </div>
 
-      <div id="inspector-body" class="inspector-empty">
-        Выберите ссылку <span class="cite-sample">[1]</span> в ответе чата или в карточке гипотезы, чтобы сверить исходный текст, раздел и страницу документа.
+      <div id="inspector-body" class="inspector-empty" aria-live="polite">
+        Выберите ссылку <span class="cite-sample">[1]</span> в ответе чата или в карточке гипотезы, чтобы сверить исходный текст, раздел и страницу документа
       </div>
 
       <form id="form-chunk-lookup" class="lookup-bar">
+        <label for="chunk-lookup-id" class="visually-hidden">UUID фрагмента</label>
         <input
           type="text"
           id="chunk-lookup-id"
           class="input input-sm mono"
-          placeholder="Открыть фрагмент по UUID…"
-          aria-label="UUID фрагмента"
+          placeholder="UUID фрагмента"
         >
-        <button type="submit" class="btn btn-outline btn-sm">Открыть</button>
+        <button type="submit" class="btn btn-outline btn-sm">
+          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+          <span>Открыть</span>
+        </button>
       </form>
     </aside>
   </main>
+
+  <!-- Native Modal Dialog: Create Topic -->
+  <dialog id="dialog-new-topic" class="modal" closedby="any" aria-labelledby="dialog-new-topic-title">
+    <div class="modal-head">
+      <div>
+        <h1 id="dialog-new-topic-title" class="modal-title">Новая исследовательская тема</h1>
+        <p class="modal-sub" id="new-topic-hint">Укажите марку стали или технологическую задачу — планировщик декомпозирует запрос на RU/EN-подвопросы</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-icon" data-dialog-close="dialog-new-topic" aria-label="Закрыть окно">
+        <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </div>
+
+    <form id="form-new-topic" class="modal-form">
+      <div class="field">
+        <label for="new-topic-query" class="field-label">Формулировка исследования</label>
+        <textarea
+          id="new-topic-query"
+          class="input modal-textarea"
+          rows="3"
+          placeholder="Например: Снижение горячих трещин при непрерывной разливке стали 09Г2С"
+          aria-describedby="new-topic-hint"
+          autofocus
+          required
+        ></textarea>
+      </div>
+      <div id="new-topic-error" class="notice notice-err hidden" role="alert"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-outline" data-dialog-close="dialog-new-topic">Отмена</button>
+        <button type="submit" class="btn btn-primary" id="btn-create-topic-submit">Создать тему</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Upload PDF / DOCX -->
+  <dialog id="dialog-upload" class="modal" closedby="any" aria-labelledby="dialog-upload-title">
+    <div class="modal-head">
+      <div>
+        <h1 id="dialog-upload-title" class="modal-title">Загрузка документа в корпус</h1>
+        <p class="modal-sub" id="upload-hint">Поддерживаются PDF и DOCX — разбор и индексация выполняются локально через Docling и Qwen3-Embedding</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-icon" data-dialog-close="dialog-upload" aria-label="Закрыть окно">
+        <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </div>
+
+    <form id="form-upload" class="modal-form">
+      <div class="field">
+        <label for="upload-title" class="field-label">Название документа</label>
+        <input
+          type="text"
+          id="upload-title"
+          class="input"
+          placeholder="Например: Отчёт по продувке стали аргоном, 2025"
+          autofocus
+          required
+        >
+      </div>
+      <div class="field">
+        <label for="upload-file" class="field-label">Файл PDF или DOCX</label>
+        <input
+          type="file"
+          id="upload-file"
+          class="input file-input"
+          accept=".pdf,.docx"
+          aria-describedby="upload-hint"
+          required
+        >
+      </div>
+      <label class="checkbox-label" for="upload-internal">
+        <input type="checkbox" id="upload-internal">
+        <span>Внутренний документ (закрытый корпус)</span>
+      </label>
+      <div id="upload-status" class="status-line hidden" role="status" aria-live="polite"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-outline" data-dialog-close="dialog-upload">Закрыть</button>
+        <button type="submit" class="btn btn-primary" id="btn-upload-submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-upload" /></svg>
+          <span>Загрузить</span>
+        </button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/demo/assets/app.js" defer></script>
 </body>
